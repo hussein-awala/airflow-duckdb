@@ -47,3 +47,18 @@ uv pip install -r requirements-quality.txt
 
 The benchmark reports median aggregate timings on fresh connections and the cost of
 preparing a long script. Compare repeated measurements on similar hardware.
+
+## Update the dependency snapshot
+
+The repository's Snyk project tracks the Python manifest with Poetry. Keep
+`poetry.lock` alongside `pyproject.toml` so it has a resolved dependency graph.
+The library still publishes dependency ranges. CI installs the wheel separately
+for each supported Airflow version.
+
+After changing dependency declarations, regenerate and check the snapshot from
+the repository root. Commit the manifest and lock together.
+
+```bash
+uvx --python 3.13 --from poetry==2.5.4 poetry lock
+uvx --python 3.13 --from poetry==2.5.4 poetry check --lock
+```
