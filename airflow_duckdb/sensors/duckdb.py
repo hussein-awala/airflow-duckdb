@@ -21,6 +21,8 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         schema: str = "main",
         file_pattern: str | None = None,
         min_files: int = 1,
+        min_file_bytes: int = 0,
+        min_file_age_seconds: int = 0,
         min_rows: int = 0,
         wait_on_lock: bool = False,
         parameters=None,
@@ -39,6 +41,16 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             raise ValueError("min_files must be a positive integer")
         if min_files != 1 and file_pattern is None:
             raise ValueError("min_files requires file_pattern")
+        for name, value in (
+            ("min_file_bytes", min_file_bytes),
+            ("min_file_age_seconds", min_file_age_seconds),
+        ):
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+            if value and file_pattern is None:
+                raise ValueError(f"{name} requires file_pattern")
+        self.min_file_bytes = min_file_bytes
+        self.min_file_age_seconds = min_file_age_seconds
         if type(min_rows) is not int or min_rows < 0:
             raise ValueError("min_rows must be a nonnegative integer")
         if min_rows and table is None:
@@ -73,8 +85,26 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             )
             parameters = [self.schema, self.table]
         elif self.file_pattern is not None:
-            sql = "SELECT count(*) >= ? FROM (FROM glob(?) LIMIT ?)"
-            parameters = [self.min_files, self.file_pattern, self.min_files]
+            if self.min_file_bytes or self.min_file_age_seconds:
+                # Project only metadata. Count only paths meeting every active
+                # filter and avoid requiring timestamps for a size-only check.
+                filters = []
+                parameters = [self.min_files, self.file_pattern]
+                if self.min_file_bytes:
+                    filters.append("size >= ?")
+                    parameters.append(self.min_file_bytes)
+                if self.min_file_age_seconds:
+                    filters.append("epoch(current_timestamp) - epoch(last_modified) >= ?")
+                    parameters.append(self.min_file_age_seconds)
+                sql = (
+                    "SELECT count(*) >= ? FROM (SELECT 1 FROM read_blob(?) WHERE "
+                    + " AND ".join(filters)
+                    + " LIMIT ?)"
+                )
+                parameters.append(self.min_files)
+            else:
+                sql = "SELECT count(*) >= ? FROM (FROM glob(?) LIMIT ?)"
+                parameters = [self.min_files, self.file_pattern, self.min_files]
         else:
             if not isinstance(self.query, str) or not self.query.strip():
                 raise ValueError("query must render to a non-empty SQL string")

@@ -154,3 +154,29 @@ verify = DuckDBCheckOperator(
 
 With `transactional=True`, a failed assertion rolls back database changes made
 by earlier statements in the same task.
+
+## Wait for complete input files
+
+To ignore empty files and recent writes, apply both filters to each path before
+counting matches. This sensor waits for four Parquet files of at least 1 KiB
+each, last modified at least two minutes ago.
+
+```python
+from airflow_duckdb.sensors.duckdb import DuckDBSensor
+
+parts = DuckDBSensor(
+    task_id="wait_for_parts",
+    file_pattern="/data/parts/*.parquet",
+    min_files=4,
+    min_file_bytes=1024,
+    min_file_age_seconds=120,
+    mode="reschedule",
+    poke_interval=60,
+    timeout=1800,
+)
+```
+
+Both filters default to zero, so an empty marker can still signal readiness.
+Active filters use DuckDB file metadata. A missing required timestamp cannot
+satisfy an age check. An idle writer can resume later, so use atomic publication
+or a completion marker when the producer supports it.
