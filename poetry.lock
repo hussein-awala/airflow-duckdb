@@ -6872,6 +6872,25 @@ files = [
 dev = ["pytest", "setuptools"]
 
 [[package]]
+name = "wtforms"
+version = "3.3.2"
+description = "Form validation and rendering for Python web development."
+optional = false
+python-versions = ">=3.11"
+groups = ["main", "dev"]
+files = [
+    {file = "wtforms-3.3.2-py3-none-any.whl", hash = "sha256:2fac992f39102d6268b06e05cdbdf37a7e9b9a4e103916d2dff1d09a080b531d"},
+    {file = "wtforms-3.3.2.tar.gz", hash = "sha256:49bb51d10b7832d497e758736da4d56f7d129a015db24756f36f28992f175404"},
+]
+markers = {main = "extra == \"ui\""}
+
+[package.dependencies]
+markupsafe = ">=1.1.1"
+
+[package.extras]
+email = ["email-validator (>=2.0)"]
+
+[[package]]
 name = "xmltodict"
 version = "1.1.1"
 description = "Makes working with XML feel like you are working with JSON"
@@ -7064,8 +7083,9 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 arrow = ["pyarrow"]
 kubernetes = ["apache-airflow-providers-cncf-kubernetes"]
 local = ["duckdb", "pytz"]
+ui = ["wtforms"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "c744d86b140267a66df838e8a211e3ab41e85b24a9ecfbae27ac3eb26a94661c"
+content-hash = "cdf4235e5cfe0a9739ff3c08a3f77120a5b4dd7fba3a83d8e3d74d37e9904aaa"

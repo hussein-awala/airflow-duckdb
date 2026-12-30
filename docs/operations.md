@@ -2,6 +2,16 @@
 
 ## Connections and concurrent writers
 
+In Airflow Connections choose **DuckDB**. Set **Database path or MotherDuck URI**
+(Host) to a file path or `md:warehouse`. Leave **MotherDuck token** (Password)
+empty for local databases. Put optional DuckDB settings in Extra. The connection
+form hides Login, Port and Schema because the hook does not use them.
+
+Airflow 3.0 needs WTForms for hook-based display settings. Install the `ui`
+extra on the API server if the labeled fields are missing, then restart it.
+Airflow versions that read declarative form metadata can display these fields
+directly. Workers do not need the `ui` extra.
+
 Use a DuckDB connection ID to resolve settings when the task runs. For example,
 set this environment variable on the worker, using a path on shared storage
 with file locking supported by the filesystem.
