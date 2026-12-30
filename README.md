@@ -12,8 +12,7 @@ Both operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 
 ## Install
 
-The main branch targets Python 3.11+, Apache Airflow 3.x and the CNCF Kubernetes provider
-10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased
+The main branch targets Python 3.11+ and Apache Airflow 3.x. Pod tasks also require the CNCF Kubernetes provider 10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased
 code, run these commands from a checkout in an existing Airflow environment.
 
 ```bash
@@ -21,8 +20,8 @@ AIRFLOW_VERSION="$(python -c 'from importlib.metadata import version; print(vers
 python -m pip install "apache-airflow==${AIRFLOW_VERSION}" '.[local]'
 ```
 
-Install on the DAG processor and workers. For pod-only deployments, replace `'.[local]'` with `.`
-to omit the DuckDB Python package. Build the [pod image](#build-and-test-the-pod-image)
+Install on the DAG processor and workers. For pod-only deployments, replace `'.[local]'` with `'.[kubernetes]'`
+to omit the DuckDB Python package. Use `'.[local,kubernetes]'` for both. Build the [pod image](#build-and-test-the-pod-image)
 separately. Pin both the source revision and image tag for deployments.
 
 ## Quick start
@@ -43,6 +42,29 @@ home keeps the example metadata database separate from an existing installation.
 ```
 
 The `summary` task returns one row with the run ID and a total of 45. It needs no external data.
+
+## Airflow Connections
+
+Use connection type `duckdb`. Set Host to a database file path or set `database` in Extra.
+An optional `config` object in Extra supplies DuckDB settings. Explicit task settings take priority.
+For MotherDuck use Host `md:warehouse` and store the token in Password, or supply the
+`motherduck_token` worker environment variable. Install the matching MotherDuck extension or
+allow DuckDB to obtain it. Keep tokens out of DAGs, paths and SQL.
+
+```python
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+# Inside a task
+hook = DuckDBHook(duckdb_conn_id="warehouse", read_only=True, lock_timeout=5)
+row = hook.get_first("SELECT count(*) FROM orders WHERE status = ?", ["open"])
+```
+
+The same `duckdb_conn_id` and `lock_timeout` options work on DuckDBOperator.
+A positive timeout retries only database file lock acquisition for that many seconds.
+It never replays SQL. Use a single-slot Airflow pool for writers on shared storage.
+Both operators default to a 48 KiB XCom payload budget. The worker counts UTF-8 JSON bytes
+before committing (custom serializers may add overhead). The pod checks the exported file.
+Use `max_xcom_bytes=None` to disable the budget.
 
 ## Run on an Airflow worker
 

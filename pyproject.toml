@@ -9,10 +9,13 @@ license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "apache-airflow>=3.0,<4",
-    "apache-airflow-providers-cncf-kubernetes>=10.25,<13",
 ]
 
+[project.entry-points.apache_airflow_provider]
+provider_info = "airflow_duckdb.provider:get_provider_info"
+
 [project.optional-dependencies]
+kubernetes = ["apache-airflow-providers-cncf-kubernetes>=10.25,<13"]
 local = ["duckdb>=1.5,<3"]
 
 [project.urls]
@@ -22,7 +25,7 @@ Documentation = "https://github.com/hussein-awala/airflow-duckdb/blob/main/READM
 
 [dependency-groups]
 storage = ["duckdb-cli[aws,httpfs]==2.0.1", "moto[s3]>=5.1,<6", "flask>=3", "flask-cors>=5"]
-dev = ["duckdb>=1.5,<3", "pytest>=8", "ruff==0.17.8"]
+dev = ["apache-airflow-providers-cncf-kubernetes>=10.25,<13", "duckdb>=1.5,<3", "pytest>=8", "ruff==0.17.8"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
