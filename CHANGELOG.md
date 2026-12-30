@@ -4,6 +4,8 @@
 
 - Target Apache Airflow 3.x on Python 3.11 or newer. Keep existing installations on their
   current release until the Airflow upgrade is complete.
+- Install the `kubernetes` extra for pod tasks. Worker-only deployments can install just
+  the `local` extra. Airflow now discovers the DuckDB connection type and `@task.duckdb`.
 - Run DuckDB on the worker with native bound parameters and optional transactions.
 - Add DuckDBHook, TaskFlow SQL, sensors, checks, Asset metrics and bounded database lock waits.
 - Pin the default CLI image, bundle Delta and Iceberg, and support Azure and GCS pod credentials.

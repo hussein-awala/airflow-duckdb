@@ -81,3 +81,28 @@ jobs:
       - uses: actions/checkout@v6
       - run: docker build -t airflow-duckdb:test docker
       - run: bash docker/test.sh airflow-duckdb:test
+
+  worker-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - name: Discover and execute the installed provider without Kubernetes
+        run: |
+          uv venv --python 3.13
+          uv build
+          uv pip install "airflow-duckdb[local] @ file://$(realpath dist/*.whl)"
+          .venv/bin/python -I - <<'PY'
+          from importlib.util import find_spec
+          from airflow.sdk import DAG, task
+          from airflow.providers_manager import ProvidersManager
+          from airflow_duckdb.hooks.duckdb import DuckDBHook
+          assert find_spec("kubernetes") is None
+          assert ProvidersManager().hooks["duckdb"].hook_class_name.endswith(".DuckDBHook")
+          assert DuckDBHook().get_first("SELECT 42") == (42,)
+          with DAG("discovery", schedule=None):
+              @task.duckdb()
+              def compute():
+                  return "SELECT 42 AS n"
+              assert compute().operator.execute(context={}) == [{"n": 42}]
+          PY

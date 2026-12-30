@@ -30,6 +30,9 @@ uv sync --python 3.13 --extra local
 .venv/bin/airflow dags test duckdb_quality
 ```
 
+On Airflow 3.0, run `.venv/bin/airflow dags reserialize` after migration in this
+isolated environment to register the Asset before testing the quality DAG.
+
 The first DAG returns the run ID and the sum of the numbers 0 through 9.
 The second publishes an Asset when that sum is 45. Continue with the
 [worker tutorial](worker.md) to build a file-backed workflow.

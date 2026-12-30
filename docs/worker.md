@@ -43,8 +43,15 @@ Set `mode="reschedule"`, a poke interval and a timeout to free worker slots whil
 
 ## Publish an Asset
 
+Install the provider on both the DAG processor and the worker. Use
+`pip install '.[local]'` from the checkout for worker tasks, `'.[kubernetes]'`
+for pods or `'.[local,kubernetes]'` for both. Restart long-running processes
+after installing so Airflow discovers the DuckDB connection type and decorator.
+
 In [the quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py),
-`@duckdb_task` returns SQL at execution time. DuckDB runs it and returns the rows
+the function decorated with `@task.duckdb(profile=True)` returns SQL at execution time.
+Import `task` from `airflow.sdk`, or import `duckdb_task` directly from
+`airflow_duckdb.decorators.duckdb` and use `@duckdb_task(profile=True)`. DuckDB runs it and returns the rows
 as dictionaries. The check receives the rows via a bound parameter and expects one
 row of truthy values. NULL, no rows or additional rows fail the check. Put the Asset
 in the check's `outlets` so consumers see only validated results.
