@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-local = ["duckdb>=1.5,<3"]
+local = ["duckdb>=2.0.1,<3"]
 
 [project.urls]
 Repository = "https://github.com/hussein-awala/airflow-duckdb"
@@ -22,7 +22,7 @@ Documentation = "https://github.com/hussein-awala/airflow-duckdb/blob/main/READM
 
 [dependency-groups]
 storage = ["duckdb-cli[aws,httpfs]==2.0.1", "moto[s3]>=5.1,<6", "flask>=3", "flask-cors>=5"]
-dev = ["duckdb>=1.5,<3", "pytest>=8", "ruff==0.17.8"]
+dev = ["duckdb>=2.0.1,<3", "pytest>=8", "ruff==0.17.8"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
