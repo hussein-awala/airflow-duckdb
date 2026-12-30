@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v7
-      - run: uv lock --check
+      - run: uvx --from poetry==2.5.4 poetry check --lock
       - run: uv build
       - name: Install the wheel and test tools
         run: |
