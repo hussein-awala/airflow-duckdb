@@ -5,7 +5,12 @@ from __future__ import annotations
 import math
 import os
 import time
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 try:
     from airflow.sdk import BaseHook
@@ -103,6 +108,22 @@ class DuckDBHook(BaseHook):
         """Return the first row or None without retaining a file lock."""
         with self.get_conn() as conn:
             return conn.execute(sql, parameters).fetchone()
+
+    @contextmanager
+    def get_batches(
+        self, sql: str, parameters=None, *, batch_size: int = 1000
+    ) -> Iterator[Iterator[list[tuple]]]:
+        """Yield an iterator of row batches and close the connection on context exit."""
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        with self.get_conn() as conn:
+            cursor = conn.execute(sql, parameters)
+            yield iter(lambda: cursor.fetchmany(batch_size), [])
+
+    def get_records(self, sql: str, parameters=None) -> list[tuple]:
+        """Return all rows as tuples. Use get_batches for large results."""
+        with self.get_conn() as conn:
+            return conn.execute(sql, parameters).fetchall()
 
     def run(self, sql: str, parameters=None) -> None:
         """Execute trusted SQL with optional bound values."""

@@ -62,3 +62,23 @@ the repository root. Commit the manifest and lock together.
 uvx --python 3.13 --from poetry==2.5.4 poetry lock
 uvx --python 3.13 --from poetry==2.5.4 poetry check --lock
 ```
+
+## Process rows in batches
+
+Use `get_records` for small results and `get_batches` to limit the number of
+rows fetched into Python at once. Both accept named and positional parameters
+and return rows as tuples. Keep iteration inside the context manager so the
+connection is released on completion, early exit or an exception.
+
+```python
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+hook = DuckDBHook()
+with hook.get_batches("FROM range(?)", [10000], batch_size=512) as batches:
+    total = sum(len(batch) for batch in batches)
+assert total == 10000
+assert hook.get_records("SELECT ? AS total", [total]) == [(10000,)]
+```
+
+The query executes once. This bounds the Python batch size, while DuckDB can
+still use memory or spill to disk for sorting and aggregation.
