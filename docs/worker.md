@@ -180,3 +180,18 @@ Both filters default to zero, so an empty marker can still signal readiness.
 Active filters use DuckDB file metadata. A missing required timestamp cannot
 satisfy an age check. An idle writer can resume later, so use atomic publication
 or a completion marker when the producer supports it.
+
+## Wait for a view or schema change
+
+Use `view="daily_sales"` instead of `table="daily_sales"` to wait for a view.
+Both targets support `schema`, `required_columns=["order_id", "amount"]` and
+`min_rows`. Column names must match the declared spelling, including case.
+Extra columns and reordered columns are fine. Each poke checks the object
+kind and names before looking for rows. Counting a view can execute its query.
+
+For a SQL sensor, use `strict_boolean=True` to wait for SQL TRUE in the
+first cell. A non-empty string like `'false'`, the number 1, NULL or an empty
+result keeps the sensor waiting. The default uses Python truthiness.
+
+All sensor modes accept templated DuckDB settings such as
+`config={"threads": 2}`. Task settings override connection defaults.
