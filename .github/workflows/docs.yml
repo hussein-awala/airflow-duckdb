@@ -21,7 +21,7 @@ jobs:
           AIRFLOW_HOME: ${{ runner.temp }}/airflow
           AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
         run: |
-          uv sync --python 3.13 --extra local
+          uv sync --python 3.13 --no-dev --extra local
           .venv/bin/python - <<'PY'
           from pathlib import Path
           code = Path("docs/worker.md").read_text().split("```python\n", 1)[1].split("```", 1)[0]
