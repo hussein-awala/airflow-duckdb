@@ -46,8 +46,8 @@ jobs:
             duckdb: '2.*'
             provider: '12.*'
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v7
@@ -146,14 +146,14 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - run: docker build -t airflow-duckdb:test docker
       - run: bash docker/test.sh airflow-duckdb:test
 
   worker-only:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - name: Discover and execute the installed provider without Kubernetes
         run: |
