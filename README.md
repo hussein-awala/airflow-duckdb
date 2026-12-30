@@ -16,8 +16,9 @@ The Documentation workflow builds the site and uploads the HTML artifact.
 
 ## Install
 
-The main branch targets Python 3.11+ and Apache Airflow 3.x. Pod tasks also require the CNCF Kubernetes provider 10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased
-code, run these commands from a checkout in an existing Airflow environment.
+The main branch targets Python 3.11+ and Apache Airflow 3.x. Pod tasks also require the CNCF
+Kubernetes provider 10.25 through 12.x. Airflow 2 users should stay on their existing release.
+To try the unreleased code, run these commands from a checkout in an existing Airflow environment.
 
 ```bash
 AIRFLOW_VERSION="$(python -c 'from importlib.metadata import version; print(version("apache-airflow"))')"
@@ -37,7 +38,7 @@ home keeps the example metadata database separate from an existing installation.
 (
   export AIRFLOW_HOME="$(mktemp -d)"
   export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///$AIRFLOW_HOME/airflow.db"
-  export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples"
+  export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples/local"
   export AIRFLOW__CORE__LOAD_EXAMPLES=False
   export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
   uv run --extra local airflow db migrate
@@ -78,7 +79,7 @@ Use `max_xcom_bytes=None` to disable the budget.
 ## TaskFlow, checks and sensors
 
 Run `airflow dags test duckdb_quality` with the quick start settings. The
-[example](examples/local/quality.py) uses `@duckdb_task` to return a SQL string, passes its
+[example](examples/local/quality.py) uses `@task.duckdb` to return a SQL string, passes its
 rows to a `DuckDBCheckOperator` and publishes an Asset after the check. Checks require
 exactly one row with every cell truthy. Enable `profile=True` to log numeric metrics and
 attach them to outlet events when DuckDB returns a profile.
