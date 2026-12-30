@@ -119,3 +119,31 @@ assert hook.get_records("SELECT ? AS total", [total]) == [(10000,)]
 
 The query executes once. This bounds the Python batch size, while DuckDB can
 still use memory or spill to disk for sorting and aggregation.
+
+## Write batches in one transaction
+
+Pass an iterable of positional or named parameter sets to `run_many`. A failure
+in the iterator or SQL rolls back all batches. An empty iterator returns zero
+without opening a database. The result counts input parameter sets, even if an
+update matches no rows.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+with TemporaryDirectory() as folder:
+    hook = DuckDBHook(database=str(Path(folder) / "inventory.duckdb"))
+    hook.run("CREATE TABLE stock (id INTEGER PRIMARY KEY, units INTEGER)")
+    rows = ((i, 2) for i in range(100))
+    assert hook.run_many("INSERT INTO stock VALUES (?, ?)", rows, batch_size=25) == 100
+    with hook.transaction() as conn:
+        conn.execute("UPDATE stock SET units = units - 1 WHERE id = ?", [7])
+        if conn.execute("SELECT min(units) FROM stock").fetchone()[0] < 0:
+            raise ValueError("Insufficient stock")
+```
+
+Use the yielded connection for all statements in `transaction()`. Other hook
+methods open independent connections. Let the context manager commit or roll
+back. External file writes are outside the transaction. For large files prefer
+a single `INSERT INTO ... SELECT ... FROM read_parquet(...)` over Python rows.
