@@ -20,6 +20,41 @@ never replays SQL. Use `transactional=True` for a script that should commit toge
 Leave explicit transaction control out of that script. External file writes can
 survive a rollback. Use run-specific paths and idempotent export steps.
 
+## Verify a shared database connection
+
+Use the [quick start](index.md) environment. This example creates a fresh
+directory and points the `duckdb_demo` Airflow connection at a file inside it.
+Keep the example separate from your production connections.
+
+```bash
+export DEMO_DIR="$(mktemp -d)"
+export AIRFLOW_CONN_DUCKDB_DEMO="$(.venv/bin/python - <<'PY'
+import json
+import os
+
+print(json.dumps({
+    "conn_type": "duckdb",
+    "host": os.path.join(os.environ["DEMO_DIR"], "demo.duckdb"),
+    "extra": {"config": {"threads": 2}},
+}))
+PY
+)"
+.venv/bin/airflow dags test duckdb_connection
+.venv/bin/airflow dags test duckdb_connection
+```
+
+The [connection DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/connection.py)
+upserts two orders in one transaction. A sensor waits for both rows. A read-only
+task checks the count, the total of 45 and the two-thread setting from Extra.
+Both runs should succeed with two rows in the file. On distributed workers use
+a shared path and make the connection available to each task.
+
+In local testing, Airflow 3.0.6 with `cryptography` 51.0.1 reported a missing
+connection when reading Extra. The underlying error mentioned
+`MultiFernet.is_encrypted`. The Airflow 3.0 CI job uses `cryptography<51`
+and passed locally with 50.0.2. The current Airflow 3.x job and the published
+provider retain their normal dependency ranges.
+
 ## MotherDuck
 
 Set Host to `md:warehouse` and put the token in the Airflow connection password
