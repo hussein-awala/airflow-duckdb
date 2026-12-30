@@ -27,6 +27,8 @@ with DAG("duckdb_quality", schedule=None, catchup=False):
 
     DuckDBCheckOperator(
         task_id="validate",
+        strict_boolean=True,
+        expected_columns=["correct_total", "exact_decimal", "correct_binary"],
         query="""
             SELECT $rows[1].total = 45 AS correct_total,
                    $rows[1].exact_amount = '123456789.123456789' AS exact_decimal,
