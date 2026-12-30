@@ -1,0 +1,55 @@
+# From a file to a checked result
+
+## Wait for a file
+
+Use the environment from [Start here](index.md). This standalone example
+executes the same hook and sensor methods used by tasks. It writes one CSV,
+loads it into a temporary DuckDB file and checks the total in a new connection.
+Save the block as `demo.py` and run `.venv/bin/python demo.py`.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+from airflow_duckdb.operators.check import DuckDBCheckOperator
+from airflow_duckdb.sensors.duckdb import DuckDBSensor
+
+with TemporaryDirectory() as folder:
+    source = Path(folder) / "orders.csv"
+    ready = DuckDBSensor(task_id="ready", file_pattern=str(source))
+    assert not ready.poke({})
+    source.write_text("amount\n13\n32\n")
+    assert ready.poke({})
+
+    db = str(Path(folder) / "orders.duckdb")
+    hook = DuckDBHook(database=db, lock_timeout=3)
+    hook.run("CREATE TABLE orders AS FROM read_csv(?)", [str(source)])
+    check = DuckDBCheckOperator(
+        task_id="check_total",
+        database=db,
+        query="SELECT count(*) = 2, sum(amount) = $expected FROM orders",
+        parameters={"expected": 45},
+        do_xcom_push=True,
+    )
+    assert check.execute(context={}) is True
+```
+
+Airflow may log a warning about execution outside the task runner for this
+standalone demo. In a DAG, declare tasks and set dependencies with `ready >> load >> check`.
+Let Airflow call the task methods. Choose a table with `table="orders", schema="main"`
+or a condition with `query="SELECT count(*) >= 2 FROM orders"` instead of a file pattern.
+Set `mode="reschedule"`, a poke interval and a timeout to free worker slots while waiting.
+
+## Publish an Asset
+
+In [the quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py),
+`@duckdb_task` returns SQL at execution time. DuckDB runs it and returns the rows
+as dictionaries. The check receives the rows via a bound parameter and expects one
+row of truthy values. NULL, no rows or additional rows fail the check. Put the Asset
+in the check's `outlets` so consumers see only validated results.
+
+Set `profile=True` to capture available timings, rows scanned, memory and I/O metrics
+for the final query. The operator adds these numeric measurements to the event's
+`extra["duckdb"]`. DuckDB may omit metrics for some statement types.
+Use `do_xcom_push=False` for exports. See [result limits](operations.md#result-limits).
