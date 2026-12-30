@@ -1,4 +1,4 @@
-# Airflow DuckDB on Kubernetes
+# Airflow DuckDB
 
 [DuckDB](https://duckdb.org/) is an in-memory analytical database to run analytical queries on large data sets.
 
@@ -20,7 +20,33 @@ Kubernetes Executor to run the tasks in a dedicated Kubernetes pod to request mo
 Setting up Kubernetes Executor could be a bit challenging for some users, especially maintaining the workers docker
 image. This project provides an alternative solution to run DuckDB with Airflow using the KubernetesPodOperator.
 
-## How to use
+## Run on an Airflow worker
+
+Use `DuckDBOperator` for in-process execution without a Kubernetes cluster. Install the `local` extra
+on the worker. From a checkout, run `pip install "apache-airflow==${AIRFLOW_VERSION}" ".[local]"`.
+The native library is imported only during execution. Each task opens and closes its own connection.
+The default database is in memory. Use a persistent path on shared storage for cross-worker access
+and serialize writers.
+
+```python
+from airflow_duckdb.operators.local import DuckDBOperator
+
+report = DuckDBOperator(
+    task_id="daily_report",
+    query="SELECT $day AS report_day, count(*) AS records FROM range(100)",
+    parameters={"day": "{{ ds }}"},
+    config={"threads": 2},
+    do_xcom_push=True,
+)
+```
+
+SQL files and Jinja templates work just as in the pod operator. Bind values with `?` and a list or
+`$name` and a dictionary on the final statement. The default is no XCom. With XCom enabled, the
+operator returns a list of dictionaries using the final result's column names. Give columns unique
+aliases and use Airflow-serializable values. Results larger than `max_xcom_rows` (default 1,000)
+raise an error to avoid silently returning partial data. Use LIMIT or export large results with COPY.
+
+## Run in a Kubernetes pod
 
 The developed operator is completely based on the KubernetesPodOperator, so it needs cncf-kubernetes provider to be
 installed in the Airflow environment (preferably the latest version to profit from all the features).
