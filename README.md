@@ -10,6 +10,10 @@ Both operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 | [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
 | [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
 
+See the [tutorials](docs/index.md) for TaskFlow, Assets, storage and operations. Preview
+the searchable documentation site with `uvx --from mkdocs==1.6.1 mkdocs serve`.
+The Documentation workflow builds the site and uploads the HTML artifact.
+
 ## Install
 
 The main branch targets Python 3.11+, Apache Airflow 3.x and the CNCF Kubernetes provider
@@ -151,7 +155,7 @@ The project also provides a Docker image with DuckDB CLI and some extensions to 
 ## S3 and MinIO
 
 Build the image from this checkout or supply a compatible DuckDB CLI with HTTPFS and AWS installed.
-Set `image` explicitly until a matching image is published. The pod creates a temporary DuckDB S3
+For offline extensions, set `image` to your own build. The pod creates a temporary DuckDB S3
 secret with the AWS credential chain. Use one of these configurations.
 
 - For workload identity, pass `S3FSConfig(region="eu-west-1")` and configure the pod's service account.
@@ -208,7 +212,7 @@ uv build
 ```
 
 CI pairs Airflow 3.0 with DuckDB 1.5 and current Airflow 3.x with DuckDB 2.x.
-To test the pod's S3 path locally, run `uv run --group storage pytest -q integration`.
+To test the pod's S3 path locally, run `uv run --group storage pytest -q integration/test_s3_roundtrip.py`.
 The test starts a temporary server on loopback, reads CSV, exports Parquet, and checks XCom
 using the DuckDB CLI and packaged AWS extensions. It needs no cluster or AWS account.
 
@@ -219,11 +223,11 @@ docker build -t airflow-duckdb:test docker
 bash docker/test.sh airflow-duckdb:test
 ```
 
-The image runs the DuckDB 2.0.1 CLI as UID/GID 10001 with HTTPFS, AWS, Azure and Iceberg packaged
+The image runs the DuckDB 2.0.1 CLI as UID/GID 10001 with HTTPFS, AWS, Azure, Avro, Iceberg and Delta packaged
 for offline use. The smoke test disables networking and checks credentials, JSON output and SQL failures.
 Give this user write access to any mounted workspace, spill directory and XCom volume. For Kubernetes,
 push your build to a registry accessible to your cluster and set `image=` to that immutable tag.
-Publishing to GHCR remains a manual workflow.
+The Docker release workflow also supports manual builds.
 
 ### Lakehouse and cloud storage
 
