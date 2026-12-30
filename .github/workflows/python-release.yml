@@ -1,42 +1,103 @@
 name: Python Release
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/*release.yml'
+      - '.github/release.yml'
   push:
-    tags:
-      - '*'
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
 
 jobs:
-  python-release-build:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v7
-      - name: Build release distributions
+      - name: Validate release version and build distributions
+        id: version
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          uv version --no-sync "${TAG#v}"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            TAG=v0.0.0
+          else
+            git merge-base --is-ancestor HEAD origin/main
+          fi
+          version=${TAG#v}
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          uv version --no-sync "$version"
           uv build
+          uvx twine check --strict dist/*
       - uses: actions/upload-artifact@v4
         with:
           name: release-dists
           path: dist/
+          if-no-files-found: error
+
+  ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  cluster:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/kind.yml
+
+  quality:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/quality.yml
+
+  image:
+    if: github.event_name == 'push'
+    needs: [build, ci, cluster, quality]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-release.yml
+    with:
+      image_version: ${{ needs.build.outputs.version }}
 
   pypi-publish:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    needs:
-      - python-release-build
+    needs: image
     environment:
       name: pypi
       url: https://pypi.org/p/airflow-duckdb
     permissions:
       id-token: write
     steps:
-      - name: Retrieve release distributions
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: release-dists
           path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
 
-      - name: Publish release distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+  release-notes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    needs: pypi-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dists
+          path: dist/
+      - name: Generate the release changelog and attach packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes

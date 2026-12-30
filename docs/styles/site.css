@@ -1,0 +1,10 @@
+:root { --ink: #123b43; --teal: #13756c; --gold: #f9cf3e; }
+body { background-image: none; line-height: 1.65; }
+.navbar { background: var(--ink) !important; border-bottom: 3px solid var(--gold); }
+.navbar-brand { font-weight: 700; letter-spacing: -.03em; }
+h1, h2, h3 { font-weight: 650; letter-spacing: -.03em; }
+h2 { margin-top: 1.5em; }
+pre { border-left: 3px solid var(--teal); border-radius: .35rem; }
+pre code { font-size: .9rem; }
+[data-bs-theme="light"] a:not(.nav-link, .navbar-brand, .dropdown-item) { color: #096b66; }
+[data-bs-theme="light"] h1, [data-bs-theme="light"] h2 { color: var(--ink); }

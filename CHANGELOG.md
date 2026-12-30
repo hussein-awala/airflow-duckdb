@@ -1,0 +1,28 @@
+# Changelog
+
+## Unreleased
+
+- Target Apache Airflow 3.x on Python 3.11 or newer. Keep existing installations on their
+  current release until the Airflow upgrade is complete.
+- Run DuckDB on the worker with native bound parameters and optional transactions.
+- Add DuckDBHook, TaskFlow SQL, sensors, checks, Asset metrics and bounded database lock waits.
+- Pin the default CLI image, bundle Delta and Iceberg, and support Azure and GCS pod credentials.
+- Control pod databases, resource settings and result limits. Use workload identity or
+  Kubernetes Secrets to access S3.
+- Preserve quoted SQL and literal dollar signs in pod arguments. Enforce the XCom file
+  budget before the sidecar reads a result.
+- Exercise worker DAGs, S3 transfers, image startup and real pod lifecycle behavior in CI.
+
+## Release procedure
+
+Use a stable `vMAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH` tag on a reviewed main commit.
+Before tagging, configure PyPI trusted publishing for `python-release.yml` and the
+`pypi` environment, and allow the repository to write its GHCR package. Check that the
+image and package versions are unused. A release workflow pull request rehearses a
+`0.0.0` build and runs Twine checks without publishing.
+
+On tag push, the workflow builds the wheel and source archive and runs the CI, quality
+and Kubernetes suites. After they pass it tests and publishes the versioned multi-platform
+image, publishes the distributions to PyPI, then attaches them to a GitHub Release with
+generated notes. If a later stage fails, check what was published and rerun only failed
+jobs. Never reuse a published version for different code.

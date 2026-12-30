@@ -6,12 +6,14 @@ ARG DUCKDB_VERSION=2.0.1
 RUN pip install --no-cache-dir --only-binary=:all: \
         "duckdb-cli[aws,azure,httpfs,iceberg,delta]==${DUCKDB_VERSION}" \
     && mkdir -p /airflow/xcom /workspace/.duckdb \
-    && ln -s /usr/local/lib/python3.13/site-packages/.duckdb_extensions /workspace/.duckdb/extensions \
+    && packages="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+    && test -d "$packages/.duckdb_extensions" \
+    && ln -s "$packages/.duckdb_extensions" /workspace/.duckdb/extensions \
     && chown -R 10001:10001 /airflow /workspace
 
 ENV HOME=/workspace
 WORKDIR /workspace
 USER 10001:10001
-RUN duckdb -bail -s "LOAD httpfs; LOAD aws; LOAD azure; LOAD avro; LOAD iceberg; LOAD delta;"
+RUN --network=none duckdb -bail -s "LOAD httpfs; LOAD aws; LOAD azure; LOAD avro; LOAD iceberg; LOAD delta;"
 
 ENTRYPOINT ["duckdb", "-bail"]

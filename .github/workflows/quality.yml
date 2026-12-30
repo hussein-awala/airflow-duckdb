@@ -21,6 +21,8 @@ jobs:
       - run: |
           uv venv --python 3.13
           uv pip install --group dev -e . -r requirements-quality.txt
+      - name: Check the dependency snapshot against the package metadata
+        run: uvx --python 3.13 --from poetry==2.5.4 poetry check --lock
       - run: .venv/bin/mypy airflow_duckdb benchmarks
       - name: Measure line and branch coverage
         run: |

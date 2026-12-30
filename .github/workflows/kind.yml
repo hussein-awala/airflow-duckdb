@@ -1,6 +1,7 @@
 name: Kubernetes
 
 on:
+  workflow_call:
   pull_request:
     paths: ['docker/**', 'airflow_duckdb/**', 'cluster_tests/**', '.github/workflows/kind.yml', 'pyproject.toml']
   push:

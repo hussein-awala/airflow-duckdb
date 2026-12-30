@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -19,10 +20,14 @@ jobs:
             airflow: '3.0.*'
             duckdb: '1.5.*'
             provider: '10.25.0'
+            # From Airflow constraints-3.0.6/constraints-3.11.txt. Newer FastAPI
+            # rejects the 3.0 task runner's in-process request before task startup.
+            api: 'fastapi==0.116.1'
           - python: '3.13'
             airflow: '3.*'
             duckdb: '2.*'
             provider: '12.*'
+            api: 'fastapi'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -33,23 +38,36 @@ jobs:
       - name: Install the wheel and test tools
         run: |
           uv venv --python "${{ matrix.python }}"
-          uv pip install dist/*.whl --group dev "duckdb==${{ matrix.duckdb }}" \
+          uv pip install dist/*.whl --group dev "${{ matrix.api }}" "duckdb==${{ matrix.duckdb }}" \
             "apache-airflow==${{ matrix.airflow }}" \
             "apache-airflow-providers-cncf-kubernetes==${{ matrix.provider }}"
       - run: .venv/bin/ruff check .
       - run: .venv/bin/ruff format --check .
       - run: .venv/bin/pytest -q
-      - name: Run the worker DAG with Airflow
-        if: matrix.airflow == '3.*'
+      - name: Run the worker DAGs and verify Asset metrics
         env:
           AIRFLOW_HOME: ${{ runner.temp }}/airflow
-          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/examples
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/examples/local
           AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
           AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED: 'False'
         run: |
           .venv/bin/airflow db migrate
+          if [[ "${{ matrix.airflow }}" == "3.0.*" ]]; then
+            # Register the Asset before running the standalone check on Airflow 3.0.
+            .venv/bin/airflow dags reserialize
+          fi
           .venv/bin/airflow dags test duckdb_worker
           .venv/bin/airflow dags test duckdb_quality
+          .venv/bin/python - <<'PYTHON'
+          import json, os, sqlite3
+          with sqlite3.connect(os.path.join(os.environ["AIRFLOW_HOME"], "airflow.db")) as db:
+              events = db.execute(
+                  "SELECT extra FROM asset_event WHERE source_dag_id=? AND source_task_id=?",
+                  ("duckdb_quality", "validate"),
+              ).fetchall()
+          assert len(events) == 1, events
+          assert json.loads(events[0][0])["duckdb"]["latency_seconds"] >= 0
+          PYTHON
 
       - name: Exercise S3, cloud credential setup and lakehouse snapshots
         if: matrix.airflow == '3.*'

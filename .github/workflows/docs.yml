@@ -1,0 +1,34 @@
+name: Documentation
+
+on:
+  pull_request:
+    paths: ['docs/**', 'mkdocs.yml', '.github/workflows/docs.yml', 'airflow_duckdb/**', 'examples/**']
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: uvx --python 3.13 --from mkdocs==1.6.1 mkdocs build --strict
+      - name: Run the worker tutorial verbatim
+        env:
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
+        run: |
+          uv sync --python 3.13 --extra local
+          .venv/bin/python - <<'PY'
+          from pathlib import Path
+          code = Path("docs/worker.md").read_text().split("```python\n", 1)[1].split("```", 1)[0]
+          exec(compile(code, "docs/worker.md", "exec"))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentation-site
+          path: site/
+          if-no-files-found: error
