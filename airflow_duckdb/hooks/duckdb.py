@@ -37,7 +37,7 @@ class DuckDBHook(BaseHook):
         duckdb_conn_id: str | None = None,
         *,
         database: str | None = None,
-        read_only: bool = False,
+        read_only: bool | None = False,
         config: dict | None = None,
         lock_timeout: float = 0,
     ):
@@ -67,7 +67,11 @@ class DuckDBHook(BaseHook):
             if not database:
                 raise ValueError("Set the DuckDB connection host or extra.database")
             password = connection.password
-        database = database or ":memory:"
+        database = os.fspath(database or ":memory:")
+        # Table sensors use automatic mode to avoid creating files while waiting.
+        read_only = self.read_only
+        if read_only is None:
+            read_only = not database.startswith((":memory:", "md:"))
         config = {**config, **self.config}
         if database.startswith("md:"):
             if "?" in database or "motherduck_token" in config:
@@ -77,7 +81,7 @@ class DuckDBHook(BaseHook):
             elif not os.getenv("motherduck_token"):
                 raise ValueError("Set a MotherDuck connection password or motherduck_token")
             try:
-                return duckdb.connect(database, read_only=self.read_only, config=config)
+                return duckdb.connect(database, read_only=read_only, config=config)
             except duckdb.Error:
                 # The driver error may include the full connection URI.
                 raise RuntimeError(
@@ -88,7 +92,7 @@ class DuckDBHook(BaseHook):
         deadline = time.monotonic() + self.lock_timeout
         while True:
             try:
-                return duckdb.connect(database, read_only=self.read_only, config=config)
+                return duckdb.connect(database, read_only=read_only, config=config)
             except duckdb.IOException as exc:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or "could not set lock" not in str(exc).lower():

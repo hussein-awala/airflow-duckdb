@@ -60,3 +60,14 @@ Set `profile=True` to capture available timings, rows scanned, memory and I/O me
 for the final query. The operator adds these numeric measurements to the event's
 `extra["duckdb"]`. DuckDB may omit metrics for some statement types.
 Use `do_xcom_push=False` for exports. See [result limits](operations.md#result-limits).
+
+## Wait for a producer
+
+A table sensor opens a persistent DuckDB file read-only by default and waits if
+the database has not arrived yet. The same wait behavior applies to an explicit
+`read_only=True` query sensor. Database corruption and SQL errors fail the task.
+Each poke closes its connection. Use a shared filesystem visible to all workers.
+
+For partitioned input, set `file_pattern="/data/2026-01-01/part-*.parquet"` and
+`min_files=8` to wait for eight or more matching paths. The default is one.
+Publish completed files by renaming them into place so partial files do not count.
