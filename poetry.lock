@@ -4909,6 +4909,19 @@ anyascii = ["anyascii (>=0.3.2)"]
 unidecode = ["Unidecode (>=1.1.1)"]
 
 [[package]]
+name = "pytz"
+version = "2026.6"
+description = "World timezone definitions, modern and historical"
+optional = false
+python-versions = "*"
+groups = ["main", "dev"]
+files = [
+    {file = "pytz-2026.6-py2.py3-none-any.whl", hash = "sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3"},
+    {file = "pytz-2026.6.tar.gz", hash = "sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284"},
+]
+markers = {main = "extra == \"local\""}
+
+[[package]]
 name = "pyyaml"
 version = "6.0.5"
 description = "YAML parser and emitter for Python"
@@ -6988,9 +7001,9 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 
 [extras]
 kubernetes = ["apache-airflow-providers-cncf-kubernetes"]
-local = ["duckdb"]
+local = ["duckdb", "pytz"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "a3e79f5a81f2e32c16a50f4e78ff82b97083f9cf791159a038bc7bdd81032caf"
+content-hash = "1167a81ecb4e1c7441f798fa1dafd1aed0ac69734e54dd60e258cd59b3e62293"

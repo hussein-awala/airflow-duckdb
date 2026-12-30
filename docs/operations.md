@@ -31,9 +31,30 @@ Use `DuckDBHook("warehouse").test_connection()` from a task to check access.
 
 Both operators default to a 48 KiB result limit. The worker also defaults to 1,000
 rows. Use distinct column names and project only the fields needed downstream.
-Workers estimate UTF-8 JSON size before commit, while pods check the exported JSON
-file before sidecar extraction. Custom serializers can add overhead. For larger
-results use `COPY` to write Parquet and pass a path downstream.
+The worker counts UTF-8 JSON bytes using the Airflow SDK representation,
+including type metadata. With `transactional=True` an unsupported result or size
+violation rolls back the transaction. A custom XCom backend can still fail after
+commit. With a custom backend that accepts additional native types, use
+`max_xcom_bytes=None` to disable the default backend check and byte budget.
+Pods check the exported JSON file before sidecar extraction.
+
+## Choose a worker result format
+
+`DuckDBOperator` and `@task.duckdb` return native Python values by default. Their
+round trip through XCom depends on the Airflow version and backend. For a stable
+JSON representation, set `xcom_format="json"` when returning rows. This works
+recursively inside lists and structures. The output remains a list of dictionaries.
+
+| DuckDB result | JSON representation |
+| --- | --- |
+| DECIMAL, UUID, INTERVAL | String |
+| DATE, TIME, TIMESTAMP, TIMESTAMPTZ | ISO 8601 string |
+| BLOB | Base64 string |
+| Integer, finite float, boolean, string, NULL | Corresponding JSON value |
+
+Use string keys for maps. Non-finite floats fail JSON validation. The
+[quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py)
+checks a high-precision decimal and binary value after they pass between tasks.
 
 ## Development checks
 

@@ -3,12 +3,34 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from base64 import b64encode
+from datetime import date, time, timedelta
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import UUID
 
 from airflow.sdk import Asset, BaseOperator
+from airflow.sdk.bases.xcom import BaseXCom
 
 from airflow_duckdb.hooks.duckdb import DuckDBHook, driver
 from airflow_duckdb.operators._templates import SQLTemplateMixin
+
+
+def _json_value(value: Any) -> Any:
+    """Convert nested DuckDB results to portable JSON values without rounding decimals."""
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
+    if isinstance(value, bytes):
+        return b64encode(value).decode("ascii")
+    if isinstance(value, (tuple, list)):
+        return [_json_value(item) for item in value]
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError("JSON results require string keys. Cast map keys to VARCHAR.")
+        return {key: _json_value(item) for key, item in value.items()}
+    return value
 
 
 class DuckDBOperator(SQLTemplateMixin, BaseOperator):
@@ -36,6 +58,7 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         config: dict[str, Any] | None = None,
         do_xcom_push: bool = False,
         max_xcom_rows: int = 1000,
+        xcom_format: Literal["native", "json"] = "native",
         **kwargs,
     ):
         super().__init__(do_xcom_push=do_xcom_push, **kwargs)
@@ -51,6 +74,9 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         self.parameters = parameters
         self.config = config
         self.max_xcom_rows = max_xcom_rows
+        if xcom_format not in ("native", "json"):
+            raise ValueError("xcom_format must be native or json")
+        self.xcom_format = xcom_format
 
     def on_kill(self):
         """Interrupt an active DuckDB query on task cancellation."""
@@ -142,9 +168,21 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
             if len(rows) >= self.max_xcom_rows:
                 raise ValueError("Result exceeds max_xcom_rows. Use LIMIT or COPY the result to a file.")
             item = dict(zip(columns, row, strict=True))
-            if self.max_xcom_bytes is not None:
-                size += len(json.dumps(item, default=str, ensure_ascii=False).encode()) + (2 if rows else 0)
-                if size > self.max_xcom_bytes:
+            if self.xcom_format == "json":
+                item = _json_value(item)
+            if self.max_xcom_bytes is not None or self.xcom_format == "json":
+                # Validate before commit. Measure the SDK representation, including
+                # type metadata. Never invoke a custom backend here (it may write).
+                try:
+                    encoded = BaseXCom.serialize_value(item)
+                    payload = json.dumps(encoded, ensure_ascii=False, allow_nan=False)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(
+                        "Result cannot be serialized by Airflow. Try xcom_format='json', "
+                        "cast unsupported values or export the result to a file."
+                    ) from exc
+                size += len(payload.encode()) + (2 if rows else 0)
+                if self.max_xcom_bytes is not None and size > self.max_xcom_bytes:
                     raise ValueError("Result exceeds max_xcom_bytes. Use COPY to export large results.")
             rows.append(item)
         return rows
