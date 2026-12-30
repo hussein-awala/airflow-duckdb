@@ -98,6 +98,26 @@ The current version of the operator supports the following features:
 
 The project also provides a Docker image with DuckDB CLI and some extensions to use it with Airflow.
 
+## S3 and MinIO
+
+Build the image from this checkout or supply a compatible DuckDB CLI with HTTPFS and AWS installed.
+Set `image` explicitly until a matching image is published. The pod creates a temporary DuckDB S3
+secret with the AWS credential chain. Use one of these configurations.
+
+- For workload identity, pass `S3FSConfig(region="eu-west-1")` and configure the pod's service account.
+- For an existing Kubernetes Secret, pass `S3FSConfig(secret_name="warehouse-aws")`. Use a dedicated
+  Secret in the pod namespace with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optionally
+  `AWS_SESSION_TOKEN` and `AWS_REGION`. All keys are imported into the container environment.
+- For Airflow connection templates, supply both `access_key_id` and `secret_access_key`, plus
+  `session_token` for temporary credentials. This creates a Kubernetes Secret per attempt. The Airflow
+  Kubernetes client needs create, patch and delete permissions on Secrets. The Secret follows the pod's
+  lifetime, including retained pods. Prefer workload identity or an existing Secret to keep credentials
+  out of rendered task fields.
+
+For MinIO, set `endpoint="minio:9000"` without a scheme. The default is path-style addressing and TLS.
+Set `use_ssl=False` only for HTTP endpoints or `url_style="vhost"` for virtual-hosted buckets.
+Use `task.dry_run()` to inspect the generated CLI arguments and Secret references without creating resources.
+
 ## DuckDB settings and results
 
 Use a mounted database file across pod runs, or omit `database` for a fresh in-memory session.
