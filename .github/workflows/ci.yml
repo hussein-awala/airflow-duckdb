@@ -23,11 +23,15 @@ jobs:
             # From Airflow constraints-3.0.6/constraints-3.11.txt. Newer FastAPI
             # rejects the 3.0 task runner's in-process request before task startup.
             api: 'fastapi==0.116.1'
+            # Airflow 3.0.6 sets an attribute on MultiFernet when loading
+            # connection extras. This fails on cryptography 51.0.1.
+            crypto: 'cryptography<51'
           - python: '3.13'
             airflow: '3.*'
             duckdb: '2.*'
             provider: '12.*'
             api: 'fastapi'
+            crypto: 'cryptography'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -38,7 +42,7 @@ jobs:
       - name: Install the wheel and test tools
         run: |
           uv venv --python "${{ matrix.python }}"
-          uv pip install dist/*.whl --group dev "${{ matrix.api }}" "duckdb==${{ matrix.duckdb }}" \
+          uv pip install dist/*.whl --group dev "${{ matrix.api }}" "${{ matrix.crypto }}" "duckdb==${{ matrix.duckdb }}" \
             "apache-airflow==${{ matrix.airflow }}" \
             "apache-airflow-providers-cncf-kubernetes==${{ matrix.provider }}"
       - run: .venv/bin/ruff check .
@@ -54,6 +58,8 @@ jobs:
       - name: Run the worker DAGs and verify Asset metrics
         env:
           AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          AIRFLOW_CONN_DUCKDB_DEMO: >-
+            {"conn_type":"duckdb","host":"${{ runner.temp }}/airflow/demo.duckdb","extra":{"config":{"threads":2}}}
           AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/examples/local
           AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
           AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED: 'False'
@@ -63,6 +69,15 @@ jobs:
             # Register the Asset before running the standalone check on Airflow 3.0.
             .venv/bin/airflow dags reserialize
           fi
+          .venv/bin/airflow dags test duckdb_connection
+          .venv/bin/airflow dags test duckdb_connection
+          .venv/bin/python - <<'PYTHON'
+          import os
+          import duckdb
+          path = os.path.join(os.environ["AIRFLOW_HOME"], "demo.duckdb")
+          with duckdb.connect(path, read_only=True) as db:
+              assert db.execute("FROM airflow_demo_orders ORDER BY id").fetchall() == [(1, 13), (2, 32)]
+          PYTHON
           .venv/bin/airflow dags test duckdb_worker
           .venv/bin/airflow dags test duckdb_quality
           .venv/bin/airflow dags test duckdb_export
