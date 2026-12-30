@@ -12,7 +12,10 @@ updates:
     schedule:
       interval: monthly
   - package-ecosystem: pip
-    directories: ["/", "/integration"]
+    # The root pip scan already finds integration/lake-requirements.txt.
+    directory: /
+    # Preserve the Airflow and DuckDB versions exercised by the lower CI lane.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: monthly
     groups:
