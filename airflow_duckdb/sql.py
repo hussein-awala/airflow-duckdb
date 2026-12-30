@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-import sqlparse
+import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 XCOM_PATH = "/airflow/xcom/return.json"
 
@@ -12,33 +16,95 @@ def literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+# Scan only SQL boundaries. Formatting the script would alter dollar-quoted data.
+_TOKEN = re.compile(r"--[^\r\n]*|/\*|[eE]'|'|\"|\$(?:[a-zA-Z_]\w*)?\$|[a-zA-Z_][\w$]*|\S")
+_BLOCK = re.compile(r"/\*|\*/")
+_RESULT_KEYWORDS = {"SELECT", "FROM", "VALUES"}
+
+
+def _tokens(query: str) -> Iterator[tuple[int, int, str]]:
+    """Yield the offsets and text of tokens outside comments and quoted values."""
+    pos = 0
+    while match := _TOKEN.search(query, pos):
+        token = match[0]
+        pos = match.end()
+        if token.startswith("--"):
+            continue
+        if token == "/*":
+            depth = 1
+            for marker in _BLOCK.finditer(query, pos):
+                depth += 1 if marker[0] == "/*" else -1
+                if not depth:
+                    pos = marker.end()
+                    break
+            else:
+                raise ValueError("Unterminated SQL block comment")
+            continue
+        if token in {"'", '"', "E'", "e'"}:
+            quote = token[-1]
+            while pos < len(query):
+                if query[pos] == quote:
+                    if not query.startswith(quote * 2, pos):
+                        pos += 1
+                        break
+                    pos += 2
+                elif len(token) == 2 and query[pos] == "\\":
+                    pos += 2
+                else:
+                    pos += 1
+            else:
+                raise ValueError("Unterminated SQL quote")
+        elif token.startswith("$") and len(token) > 1:
+            end = query.find(token, pos)
+            if end < 0:
+                raise ValueError("Unterminated dollar-quoted SQL string")
+            pos = end + len(token)
+        yield match.start(), pos, token
+
+
+def _last_statement(query: str) -> tuple[int, int, str]:
+    """Locate the last nonempty statement and its top-level command after any CTEs."""
+    start = end = depth = 0
+    command = ""
+    boundary = True
+    for offset, stop, token in _tokens(query):
+        if token == ";":
+            boundary = True
+            continue
+        if boundary:
+            start, depth, command = offset, 0, token.upper()
+            boundary = False
+        elif (
+            command == "WITH"
+            and depth == 0
+            and token.upper() in (_RESULT_KEYWORDS | {"DELETE", "UPDATE", "INSERT", "MERGE"})
+        ):
+            command = token.upper()
+        depth += (token == "(") - (token == ")")
+        end = stop
+    if not end:
+        raise ValueError("query must contain at least one SQL statement")
+    return start, end, command
+
+
 def prepare_query(query: str, *, push: bool, xcom_limit: int | None = None) -> str:
     """Keep setup statements and export only the last result set to the sidecar."""
     if not isinstance(query, str):
         raise ValueError("query must render to a SQL string")
-    statements = [
-        sql.rstrip(";").strip()
-        for sql in sqlparse.split(sqlparse.format(query, strip_comments=True))
-        if sql.strip("; \t\r\n")
-    ]
-    if not statements:
-        raise ValueError("query must contain at least one SQL statement")
     if not push:
+        if not any(token != ";" for _, _, token in _tokens(query)):
+            raise ValueError("query must contain at least one SQL statement")
         return query
 
-    result = statements.pop()
-    statement = sqlparse.parse(result)[0]
-    if statement.get_type() != "SELECT" and next(statement.flatten()).normalized.upper() not in {
-        "FROM",
-        "VALUES",
-    }:
+    start, end, command = _last_statement(query)
+    if command not in _RESULT_KEYWORDS:
         raise ValueError("do_xcom_push requires a final SELECT, WITH ... SELECT, FROM or VALUES query")
+    result = query[start:end]
     if xcom_limit is not None:
         if type(xcom_limit) is not int or xcom_limit < 1:
             raise ValueError("xcom_limit must be a positive integer")
         result = f"SELECT * FROM ({result}) LIMIT {xcom_limit}"
-    statements.append(f"COPY ({result}) TO {literal(XCOM_PATH)} (FORMAT JSON, ARRAY true)")
-    return ";\n".join(statements) + ";"
+    return f"{query[:start]}COPY ({result}) TO {literal(XCOM_PATH)} (FORMAT JSON, ARRAY true);"
 
 
 def cli_arguments(
@@ -69,4 +135,7 @@ def cli_arguments(
         settings.append(f"SET memory_limit = {literal(memory_limit)};")
     if temp_directory is not None:
         settings.append(f"SET temp_directory = {literal(temp_directory)};")
-    return [*arguments, "-s", "\n".join([*settings, sql])]
+    # Kubelet expands $(NAME) and collapses $$ even without a shell. Escape once
+    # at the pod boundary so that dollar-quoted SQL and file paths survive intact.
+    arguments.extend(["-s", "\n".join([*settings, sql])])
+    return [arg.replace("$", "$$") for arg in arguments]
