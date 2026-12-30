@@ -12,17 +12,16 @@ with DAG("duckdb_mapped", schedule=None, catchup=False):
     def partitions():
         return [{"lo": start, "hi": start + 100} for start in range(0, 300, 100)]
 
-    @task.duckdb()
+    @task.duckdb(result_mode="row")
     def summarize(lo, hi):
         return DuckDBQuery(
             "SELECT min(i) AS first_id, count(*) AS n, sum(i) AS subtotal FROM range($lo, $hi) t(i)",
             {"lo": lo, "hi": hi},
         )
 
-    @task.duckdb()
+    @task.duckdb(result_mode="row")
     def combine(parts):
-        # Each mapped instance returned a list containing one summary row.
-        rows = [part[0] for part in parts]
+        rows = list(parts)
         return DuckDBQuery(
             """
             SELECT count(DISTINCT p.first_id) AS partitions, sum(p.n) AS n, sum(p.subtotal) AS total
@@ -35,7 +34,7 @@ with DAG("duckdb_mapped", schedule=None, catchup=False):
     DuckDBCheckOperator(
         task_id="verify",
         query="""
-            SELECT $rows[1].partitions = 3, $rows[1].n = 300, $rows[1].total = 44850
+            SELECT $summary.partitions = 3, $summary.n = 300, $summary.total = 44850
         """,
-        parameters={"rows": combine(summaries)},
+        parameters={"summary": combine(summaries)},
     )

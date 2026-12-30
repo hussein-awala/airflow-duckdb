@@ -10,9 +10,9 @@ summary = Asset("duckdb://demo/summary")
 
 with DAG("duckdb_quality", schedule=None, catchup=False):
 
-    @task
+    @task.duckdb(result_mode="scalar")
     def input_size():
-        return 10
+        return "SELECT 10"
 
     @task.duckdb(profile=True, xcom_format="json")
     def aggregate(size):
