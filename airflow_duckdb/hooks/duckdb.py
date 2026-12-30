@@ -10,6 +10,8 @@ from itertools import islice
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from airflow_duckdb.provider import connection_fields
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
@@ -40,6 +42,13 @@ class DuckDBHook(BaseHook):
     default_conn_name = "duckdb_default"
     conn_type = "duckdb"
     hook_name = "DuckDB"
+
+    @staticmethod
+    def get_ui_field_behaviour():
+        """Provide the same form to Airflow versions using hook-based discovery."""
+        fields = connection_fields()
+        fields["hidden_fields"] = fields.pop("hidden-fields")
+        return fields
 
     def __init__(
         self,
