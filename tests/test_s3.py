@@ -128,6 +128,8 @@ def test_deferrable_provider_creates_and_owns_secret_before_deferring():
     )
     client = Mock()
     pod = k8s.V1Pod(metadata=k8s.V1ObjectMeta(name="pod", uid="uid", namespace="analytics"))
+    task.random_name_suffix = False
+    task.name = "pod"
     build = task.build_pod_request_obj
     with (
         patch.object(KubernetesPodOperator, "client", client),
@@ -145,3 +147,88 @@ def test_deferrable_provider_creates_and_owns_secret_before_deferring():
     assert "test-key" not in str(request)
     client.patch_namespaced_secret.assert_called_once()
     client.delete_namespaced_secret.assert_not_called()
+
+
+def test_shared_config_is_not_mutated_by_rendering():
+    config = S3FSConfig(endpoint="{{ params.host }}", secret_name="{{ params.name }}")
+    tasks = [
+        DuckDBPodOperator(task_id=name, query="SELECT 1", s3_fs_config=config) for name in ("first", "second")
+    ]
+    for task in tasks:
+        task.render_template_fields({"params": {"host": task.task_id, "name": f"{task.task_id}.sql"}})
+    assert config.endpoint == "{{ params.host }}"
+    assert config.secret_name == "{{ params.name }}"
+    assert [task.s3_fs_config.endpoint for task in tasks] == ["first", "second"]
+    assert [task.s3_fs_config.secret_name for task in tasks] == ["first.sql", "second.sql"]
+
+
+def test_manifest_preview_matches_query_and_keeps_secret_references():
+    task = DuckDBPodOperator(
+        task_id="test",
+        query="SELECT 1",
+        namespace="analytics",
+        database="reports.sql",
+        s3_fs_config=S3FSConfig(secret_name="warehouse.sql"),
+    )
+    task.render_template_fields({})
+    for _ in range(2):
+        pod = task.build_pod_request_obj(dry_run=True)
+        container = pod.spec.containers[0]
+        assert container.args[:2] == ["reports.sql", "-s"]
+        assert container.args[-1].endswith("SELECT 1")
+        assert [ref.secret_ref.name for ref in container.env_from] == ["warehouse.sql"]
+        assert task.secrets == []
+
+
+@pytest.mark.parametrize("same_name", [False, True])
+def test_reattachment_discards_only_unused_secret(same_name):
+    task = DuckDBPodOperator(
+        task_id="test",
+        query="SELECT 1",
+        s3_fs_config=S3FSConfig(access_key_id="test-id", secret_access_key="test-key"),
+    )
+    client = Mock()
+    existing = k8s.V1Pod(metadata=k8s.V1ObjectMeta(name="earlier-pod", namespace="default", uid="old"))
+
+    def launch(context):
+        request = task.build_pod_request_obj(dry_run=True)
+        if same_name:
+            existing.metadata.name = request.metadata.name
+            existing.spec = k8s.V1PodSpec(containers=[k8s.V1Container(name="base")])
+        credentials = task.callbacks[0]
+        credentials.on_pod_manifest_created(pod_request=request, client=client)
+        credentials.on_pod_creation(pod=existing, client=client)
+
+    with patch.object(KubernetesPodOperator, "execute", side_effect=launch):
+        task.execute(context={})
+    created = client.create_namespaced_secret.call_args.args[1]
+    client.delete_namespaced_secret.assert_called_once_with(name=created.metadata.name, namespace="default")
+    client.patch_namespaced_secret.assert_not_called()
+
+
+def test_retry_rebuilds_manifest_after_failed_launch():
+    task = DuckDBPodOperator(
+        task_id="test",
+        query="SELECT 1",
+        deferrable=True,
+        namespace="analytics",
+        s3_fs_config=S3FSConfig(access_key_id="id", secret_access_key="key"),
+    )
+    client = Mock()
+    build = task.build_pod_request_obj
+    with (
+        patch.object(KubernetesPodOperator, "client", client),
+        patch.object(task, "build_pod_request_obj", side_effect=lambda context: build(dry_run=True)),
+        patch.object(task, "get_or_create_pod", side_effect=RuntimeError("launch failed")) as launch,
+    ):
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="launch failed"):
+                task.execute(context={"ti": Mock()})
+    created = [call.args[1].metadata.name for call in client.create_namespaced_secret.call_args_list]
+    requested = [
+        call.kwargs["pod_request_obj"].spec.containers[0].env_from[0].secret_ref.name
+        for call in launch.call_args_list
+    ]
+    assert len(set(created)) == 2
+    assert requested == created
+    assert [call.kwargs["name"] for call in client.delete_namespaced_secret.call_args_list] == created

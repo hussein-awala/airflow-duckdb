@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import copy
 
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from airflow.providers.cncf.kubernetes.secret import Secret
 
+from airflow_duckdb.operators._templates import SQLTemplateMixin
 from airflow_duckdb.s3 import PodCredentials, S3FSConfig
 from airflow_duckdb.sql import cli_arguments, prepare_query
 
 
-class DuckDBPodOperator(KubernetesPodOperator):
+class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
     """Runs a task using a KubernetesPodOperator with the DuckDB image."""
 
     template_fields = (
@@ -20,7 +22,6 @@ class DuckDBPodOperator(KubernetesPodOperator):
         "memory_limit",
         "temp_directory",
     )
-    template_ext = (*KubernetesPodOperator.template_ext, ".sql", ".sql.j2")
     template_fields_renderers = {**KubernetesPodOperator.template_fields_renderers, "query": "sql"}
 
     def __init__(
@@ -44,6 +45,7 @@ class DuckDBPodOperator(KubernetesPodOperator):
         self.memory_limit = memory_limit
         self.temp_directory = temp_directory
         self.xcom_limit = xcom_limit
+        self._options_active = False
         self.query = query
         self.s3_fs_config = s3_fs_config
         super().__init__(
@@ -52,9 +54,19 @@ class DuckDBPodOperator(KubernetesPodOperator):
             **kwargs,
         )
 
+    def render_template(self, content, context, jinja_env=None, seen_oids=None):
+        # Nested objects are rendered in place by Airflow. Each task needs its own
+        # copy, including when a shared config is passed through partial/expand.
+        if isinstance(content, S3FSConfig):
+            content = copy(content)
+        return super().render_template(content, context, jinja_env, seen_oids)
+
     @contextmanager
     def _pod_options(self):
         """Apply attempt-specific options without modifying caller-owned lists."""
+        if self._options_active:
+            yield
+            return
         query = prepare_query(self.query, push=self.do_xcom_push, xcom_limit=self.xcom_limit)
         config = self.s3_fs_config
         credentials = None
@@ -74,6 +86,7 @@ class DuckDBPodOperator(KubernetesPodOperator):
             temp_directory=self.temp_directory,
         )
         secrets, callbacks = self.secrets, self.callbacks
+        self._options_active = True
         try:
             if secret_name:
                 self.secrets = [*secrets, Secret("env", None, secret=secret_name)]
@@ -81,15 +94,23 @@ class DuckDBPodOperator(KubernetesPodOperator):
                 self.callbacks = [credentials, *callbacks]
             yield
         finally:
+            self._options_active = False
             self.secrets, self.callbacks = secrets, callbacks
             if credentials:
                 credentials.cleanup()
 
     def execute(self, context):
+        # Rebuild any cached manifest so the new attempt references its own Secret.
+        # The provider decides whether an existing remote pod can be reattached.
+        self.pod_request_obj = self.pod = self.remote_pod = None
         with self._pod_options():
             return super().execute(context)
 
-    def dry_run(self):
-        """Show the generated CLI arguments and Secret references without Kubernetes API calls."""
-        with self._pod_options():
-            return super().dry_run()
+    def build_pod_request_obj(self, context=None, *, dry_run=False):
+        """Use the same SQL and credential references for previews and real launches."""
+        arguments = self.arguments
+        try:
+            with self._pod_options():
+                return super().build_pod_request_obj(context=context, dry_run=dry_run)
+        finally:
+            self.arguments = arguments
