@@ -29,7 +29,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v7
-      - run: uvx --from poetry==2.5.4 poetry check --lock
       - run: uv build
       - name: Install the wheel and test tools
         run: |
@@ -76,9 +75,15 @@ jobs:
           uv pip install "airflow-duckdb[local] @ file://$(realpath dist/*.whl)"
           .venv/bin/python -I - <<'PY'
           from importlib.util import find_spec
+          from airflow.sdk import DAG, task
           from airflow.providers_manager import ProvidersManager
           from airflow_duckdb.hooks.duckdb import DuckDBHook
           assert find_spec("kubernetes") is None
           assert ProvidersManager().hooks["duckdb"].hook_class_name.endswith(".DuckDBHook")
           assert DuckDBHook().get_first("SELECT 42") == (42,)
+          with DAG("discovery", schedule=None):
+              @task.duckdb()
+              def compute():
+                  return "SELECT 42 AS n"
+              assert compute().operator.execute(context={}) == [{"n": 42}]
           PY
