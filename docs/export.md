@@ -35,7 +35,8 @@ PY
 ```
 
 Expect `(10000, 49995000)`. The [example DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/export.py)
-passes `publish.output` as a bound parameter and checks both numbers in DuckDB.
+passes `publish.output` to an import task, then verifies the resulting table in
+a separate read-only connection. The example creates a database next to the file.
 With separate workers, mount the same directory at the same path on every worker.
 
 ## Choose a retry policy
@@ -64,3 +65,28 @@ to skip it. Declared Asset outlets also receive the metadata under
 `extra["duckdb_export"]`. For remote object storage use native DuckDB `COPY`
 and a storage-specific publication strategy. This operator only accepts local
 or mounted filesystem paths.
+
+## Load files into a table
+
+Use `DuckDBImportOperator` from `airflow_duckdb.operators.import_file` with
+a persistent `database` or `duckdb_conn_id`. Pass a path or glob ending in
+one of the formats above, or set `source=publish.output` to consume an export.
+DuckDB reads files directly. The table schema is inferred from the source for
+creation and replacement. Use a pre-existing schema and unquoted argument
+values for `schema` and `table`. Dots inside either name are literal.
+
+| Mode | Behavior on a retry |
+| --- | --- |
+| `create` (default) | Fails if the target already exists |
+| `replace` | Recreates the table, including its schema, so previous constraints and indexes are lost |
+| `append` | Inserts into an existing table by column name. A retry can add duplicate rows |
+
+Set `min_rows` or `max_rows` to validate the number of incoming rows before
+commit. With export metadata the import also checks the reported row count.
+A failed check or SQL error rolls back the load, including a replacement.
+Matching row counts alone cannot detect changes to individual values.
+
+The task returns `schema`, `table` and `rows`. Use `do_xcom_push=False` to skip
+the return value. Asset outlets receive the same metadata in
+`extra["duckdb_import"]`. For custom parsing, explicit types or upserts, use
+`DuckDBOperator` with the appropriate DuckDB reader and SQL.

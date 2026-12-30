@@ -1,10 +1,11 @@
-"""Export a result larger than the default XCom row budget and verify it in a second task."""
+"""Export a result larger than the default XCom row budget and load it into a DuckDB table."""
 
 from __future__ import annotations
 
 from airflow.sdk import DAG, Asset
 from airflow_duckdb.operators.check import DuckDBCheckOperator
 from airflow_duckdb.operators.export import DuckDBExportOperator
+from airflow_duckdb.operators.import_file import DuckDBImportOperator
 
 with DAG("duckdb_export", schedule=None, catchup=False, params={"output_dir": "/tmp"}):
     publish = DuckDBExportOperator(
@@ -19,8 +20,22 @@ with DAG("duckdb_export", schedule=None, catchup=False, params={"output_dir": "/
         outlets=[Asset("duckdb://demo/export")],
     )
 
-    DuckDBCheckOperator(
+    warehouse = "{{ ti.xcom_pull(task_ids='publish')['path'] }}.duckdb"
+    load = DuckDBImportOperator(
+        task_id="load",
+        source=publish.output,
+        database=warehouse,
+        table="items",
+        mode="replace",
+        min_rows=10000,
+        outlets=[Asset("duckdb://demo/items")],
+    )
+
+    verify = DuckDBCheckOperator(
         task_id="verify",
-        query="SELECT count(*) = $file.rows AND sum(i) = 49995000 FROM read_parquet($file.path)",
+        database=warehouse,
+        read_only=True,
+        query="SELECT count(*) = $file.rows AND sum(i) = 49995000 FROM items",
         parameters={"file": publish.output},
     )
+    load >> verify
