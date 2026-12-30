@@ -11,27 +11,36 @@ from airflow.exceptions import AirflowException
 from airflow.sdk import Asset, BaseOperator
 
 from airflow_duckdb.hooks.duckdb import DuckDBHook, driver
-from airflow_duckdb.operators._files import file_sha256
+from airflow_duckdb.operators._files import file_sha256, validate_csv
 from airflow_duckdb.operators._templates import SQLTemplateMixin
 from airflow_duckdb.sql import _last_statement, literal
 
 _FORMATS = {
     ".parquet": "FORMAT PARQUET",
-    ".csv": "FORMAT CSV, HEADER true",
+    ".csv": "FORMAT CSV",
     ".json": "FORMAT JSON, ARRAY true",
     ".jsonl": "FORMAT JSON, ARRAY false",
     ".ndjson": "FORMAT JSON, ARRAY false",
 }
 
 
-def _copy_options(path: Path, parquet_compression: str | None) -> str:
+def _copy_options(
+    path: Path, parquet_compression: str | None, delimiter: str | None, header: bool | None, null: str | None
+) -> str:
     gzip = path.suffix.lower() == ".gz"
     ext = path.with_suffix("").suffix.lower() if gzip else path.suffix.lower()
     if ext not in _FORMATS or (gzip and ext == ".parquet"):
         raise ValueError(
             "destination must be Parquet, CSV, JSON or JSON Lines. Only text formats support .gz"
         )
+    validate_csv(ext == ".csv", delimiter, header, null)
     options = _FORMATS[ext]
+    if ext == ".csv":
+        options += ", HEADER false" if header is False else ", HEADER true"
+        if delimiter is not None:
+            options += f", DELIMITER {literal(delimiter)}"
+        if null is not None:
+            options += f", NULL {literal(null)}"
     if parquet_compression is not None:
         if ext != ".parquet" or parquet_compression not in ("snappy", "zstd", "gzip", "uncompressed"):
             raise ValueError("parquet_compression requires .parquet and snappy, zstd, gzip or uncompressed")
@@ -58,6 +67,9 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         max_rows: int | None = None,
         max_bytes: int | None = None,
         parquet_compression: str | None = None,
+        csv_delimiter: str | None = None,
+        csv_header: bool | None = None,
+        csv_null: str | None = None,
         database: str | None = None,
         duckdb_conn_id: str | None = None,
         read_only: bool = False,
@@ -76,6 +88,9 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         self.max_rows = max_rows
         self.max_bytes = max_bytes
         self.parquet_compression = parquet_compression
+        self.csv_delimiter = csv_delimiter
+        self.csv_header = csv_header
+        self.csv_null = csv_null
         self.database = database
         self.duckdb_conn_id = duckdb_conn_id
         self.read_only = read_only
@@ -92,7 +107,9 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         if not isinstance(self.destination, str) or "://" in self.destination:
             raise ValueError("destination must be a local filesystem path")
         path = Path(self.destination).absolute()
-        options = _copy_options(path, self.parquet_compression)
+        options = _copy_options(
+            path, self.parquet_compression, self.csv_delimiter, self.csv_header, self.csv_null
+        )
         if type(self.checksum) is not bool:
             raise ValueError("checksum must be a boolean")
         if type(self.overwrite) is not bool:

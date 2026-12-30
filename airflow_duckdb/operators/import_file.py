@@ -11,7 +11,7 @@ from airflow.exceptions import AirflowException
 from airflow.sdk import Asset, BaseOperator
 
 from airflow_duckdb.hooks.duckdb import DuckDBHook
-from airflow_duckdb.operators._files import file_sha256, file_version
+from airflow_duckdb.operators._files import file_sha256, file_version, validate_csv
 
 _READERS = {
     ".parquet": "read_parquet",
@@ -40,10 +40,13 @@ class DuckDBImportOperator(BaseOperator):
         source: str | dict[str, Any],
         table: str,
         schema: str = "main",
-        mode: Literal["create", "replace", "append"] = "create",
+        mode: Literal["create", "replace", "append", "refresh"] = "create",
         column_types: dict[str, str] | None = None,
         min_rows: int = 0,
         max_rows: int | None = None,
+        csv_delimiter: str | None = None,
+        csv_header: bool | None = None,
+        csv_null: str | None = None,
         database: str | None = None,
         duckdb_conn_id: str | None = None,
         config: dict[str, Any] | None = None,
@@ -59,6 +62,9 @@ class DuckDBImportOperator(BaseOperator):
         self.column_types = column_types
         self.min_rows = min_rows
         self.max_rows = max_rows
+        self.csv_delimiter = csv_delimiter
+        self.csv_header = csv_header
+        self.csv_null = csv_null
         self.database = database
         self.duckdb_conn_id = duckdb_conn_id
         self.config = config
@@ -106,6 +112,18 @@ class DuckDBImportOperator(BaseOperator):
             raise ValueError("source must end in .parquet, .csv, .json, .jsonl or .ndjson")
         parameters: list[Any] = [source]
         options = ""
+        validate_csv(reader == "read_csv", self.csv_delimiter, self.csv_header, self.csv_null)
+        if self.csv_header is False and self.column_types is not None:
+            raise ValueError("Named column_types require a CSV header")
+        if self.csv_header is not None or (reader == "read_csv" and self.column_types is not None):
+            options += ", header=false" if self.csv_header is False else ", header=true"
+        if self.csv_delimiter is not None:
+            options += ", delim=?"
+            parameters.append(self.csv_delimiter)
+        if self.csv_null is not None:
+            # DuckDB quotes real string values that match the exported NULL marker.
+            options += ", nullstr=?, allow_quoted_nulls=false"
+            parameters.append(self.csv_null)
         if self.column_types is not None:
             if reader == "read_parquet":
                 raise ValueError("column_types is for CSV and JSON. Parquet already contains a schema.")
@@ -121,7 +139,7 @@ class DuckDBImportOperator(BaseOperator):
                 raise ValueError("column_types requires a non-empty mapping of column names to type names")
             # CSV overrides are keyed by the header, even when columns are reordered.
             # JSON needs a complete projection, including for an empty array.
-            options = ", header=true, types=?" if reader == "read_csv" else ", columns=?"
+            options += ", types=?" if reader == "read_csv" else ", columns=?"
             parameters.append(self.column_types)
         if type(self.min_rows) is not int or self.min_rows < 0:
             raise ValueError("min_rows must be a nonnegative integer")
@@ -130,8 +148,8 @@ class DuckDBImportOperator(BaseOperator):
         if not self.database and not self.duckdb_conn_id:
             raise ValueError("Specify a persistent database or duckdb_conn_id")
         target = f"{_identifier(self.schema)}.{_identifier(self.table)}"
-        if self.mode not in ("create", "replace", "append"):
-            raise ValueError("mode must be create, replace or append")
+        if self.mode not in ("create", "replace", "append", "refresh"):
+            raise ValueError("mode must be create, replace, append or refresh")
         hook = DuckDBHook(
             self.duckdb_conn_id, database=self.database, config=self.config, lock_timeout=self.lock_timeout
         )
@@ -147,9 +165,12 @@ class DuckDBImportOperator(BaseOperator):
                 "create": f"CREATE TABLE {target} AS",
                 "replace": f"CREATE OR REPLACE TABLE {target} AS",
                 "append": f"INSERT INTO {target} BY NAME",
+                "refresh": f"INSERT INTO {target} BY NAME",
             }[self.mode]
             self._connection = conn
             try:
+                if self.mode == "refresh":
+                    conn.execute(f"DELETE FROM {target}")
                 count = conn.execute(f"{command} SELECT * FROM {reader}(?{options})", parameters).fetchone()[
                     0
                 ]
