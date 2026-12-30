@@ -83,3 +83,16 @@ uv run ruff check .
 uv run ruff format --check .
 uv build
 ```
+
+## Build and test the pod image
+
+```bash
+docker build -t airflow-duckdb:test docker
+bash docker/test.sh airflow-duckdb:test
+```
+
+The image runs the DuckDB 2.0.1 CLI as UID/GID 10001 with HTTPFS, AWS, Azure and Iceberg packaged
+for offline use. The smoke test disables networking and checks credentials, JSON output and SQL failures.
+Give this user write access to any mounted workspace, spill directory and XCom volume. For Kubernetes,
+push your build to a registry accessible to your cluster and set `image=` to that immutable tag.
+Publishing to GHCR remains a manual workflow.
