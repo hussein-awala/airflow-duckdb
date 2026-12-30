@@ -41,6 +41,34 @@ Let Airflow call the task methods. Choose a table with `table="orders", schema="
 or a condition with `query="SELECT count(*) >= 2 FROM orders"` instead of a file pattern.
 Set `mode="reschedule"`, a poke interval and a timeout to free worker slots while waiting.
 
+## Bind TaskFlow values
+
+A `@task.duckdb` function can return SQL text, a SQL file name or a `DuckDBQuery`
+containing either along with positional or named parameters. Use the latter to
+bind values produced by the function, including results of upstream tasks.
+
+```python
+from airflow.sdk import DAG, task
+from airflow_duckdb.decorators.duckdb import DuckDBQuery
+
+with DAG("bound_values", schedule=None, catchup=False):
+
+    @task
+    def customer():
+        return "O'Brien"
+
+    @task.duckdb()
+    def report(name):
+        return DuckDBQuery("SELECT $name AS customer", {"name": name})
+
+    report(customer())
+```
+
+Airflow renders the SQL template. The returned parameter values go directly to
+DuckDB without another Jinja pass. Supply parameters in one place, either on
+the decorator or in the returned query. The downstream task receives result
+rows. Use trusted SQL and bind values on the final statement.
+
 ## Publish an Asset
 
 Install the provider on both the DAG processor and the worker. Use
@@ -50,7 +78,7 @@ after installing so Airflow discovers the DuckDB connection type and decorator.
 
 In [the quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py),
 the function decorated with `@task.duckdb(profile=True, xcom_format="json")`
-returns SQL at execution time. The [JSON format](operations.md#choose-a-worker-result-format)
+returns SQL and a bound input size at execution time. The [JSON format](operations.md#choose-a-worker-result-format)
 keeps the decimal amount exact and encodes the binary payload as Base64.
 Import `task` from `airflow.sdk`, or import `duckdb_task` directly from
 `airflow_duckdb.decorators.duckdb` and use `@duckdb_task(profile=True, xcom_format="json")`.
