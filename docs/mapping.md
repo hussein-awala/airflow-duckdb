@@ -13,8 +13,8 @@ Use the environment from [Start here](index.md). Run the DAG from the checkout.
 .venv/bin/airflow dags test duckdb_mapped
 ```
 
-Look for three successful `summarize` task instances. Their outputs are small
-lists, each containing one dictionary.
+Look for three successful `summarize` task instances. Each returns a single
+dictionary using [row mode](operations.md#choose-a-result-shape).
 
 | Input range | Rows | Subtotal |
 | --- | ---: | ---: |

@@ -73,12 +73,29 @@ commit. With a custom backend that accepts additional native types, use
 `max_xcom_bytes=None` to disable the default backend check and byte budget.
 Pods check the exported JSON file before sidecar extraction.
 
+## Choose a result shape
+
+With XCom enabled on `DuckDBOperator` or `@task.duckdb`, choose a shape for
+the final query. Both single-result modes reject missing or extra rows. A
+failure rolls back database writes when `transactional=True`.
+
+| `result_mode` | Example output from `SELECT 42 AS total` |
+| --- | --- |
+| `"rows"` (default) | `[{"total": 42}]` |
+| `"row"` | `{"total": 42}` |
+| `"scalar"` (exactly one column) | `42` |
+
+A scalar SQL NULL returns Python `None`, which Airflow can treat as no result.
+Use row mode to keep a named NULL field. The byte limit applies to the selected
+shape. The [mapping example](mapping.md) combines one dictionary per partition.
+`DuckDBCheckOperator` retains its Boolean assertion result.
+
 ## Choose a worker result format
 
 `DuckDBOperator` and `@task.duckdb` return native Python values by default. Their
 round trip through XCom depends on the Airflow version and backend. For a stable
 JSON representation, set `xcom_format="json"` when returning rows. This works
-recursively inside lists and structures. The output remains a list of dictionaries.
+recursively inside lists and structures. Conversion preserves the selected result shape.
 
 | DuckDB result | JSON representation |
 | --- | --- |

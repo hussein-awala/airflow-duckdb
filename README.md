@@ -128,7 +128,9 @@ report = DuckDBOperator(
 
 SQL files and Jinja templates work just as in the pod operator. Bind values with `?` and a list or
 `$name` and a dictionary on the final statement. The default is no XCom. With XCom enabled, the
-operator returns a list of dictionaries using the final result's column names. Give columns unique
+operator defaults to a list of dictionaries using the final result's column names.
+Use [`result_mode="row"` or `"scalar"`](docs/operations.md#choose-a-result-shape) to require
+one row and pass a single dictionary or value downstream. Give columns unique
 aliases and use Airflow-serializable values. Results larger than `max_xcom_rows` (default 1,000)
 raise an error to avoid silently returning partial data. Use LIMIT or export large results with COPY.
 

@@ -37,7 +37,7 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
     """Run trusted SQL in a fresh DuckDB connection on the worker.
 
     Bind positional or named parameters to the final statement with DuckDB's
-    native driver. Enable do_xcom_push to return a small list of row dictionaries.
+    native driver. Enable do_xcom_push to return rows, one row or a scalar.
     """
 
     template_fields: tuple[str, ...] = ("query", "database", "parameters", "config", "duckdb_conn_id")
@@ -58,6 +58,7 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         config: dict[str, Any] | None = None,
         do_xcom_push: bool = False,
         max_xcom_rows: int = 1000,
+        result_mode: Literal["rows", "row", "scalar"] = "rows",
         xcom_format: Literal["native", "json"] = "native",
         **kwargs,
     ):
@@ -77,6 +78,9 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         if xcom_format not in ("native", "json"):
             raise ValueError("xcom_format must be native or json")
         self.xcom_format = xcom_format
+        if result_mode not in ("rows", "row", "scalar"):
+            raise ValueError("result_mode must be rows, row or scalar")
+        self.result_mode = result_mode
 
     def on_kill(self):
         """Interrupt an active DuckDB query on task cancellation."""
@@ -160,6 +164,15 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         columns = [column[0] for column in conn.description]
         if len(set(columns)) != len(columns):
             raise ValueError("Use unique column aliases for XCom results")
+        if self.result_mode != "rows":
+            if self.result_mode == "scalar" and len(columns) != 1:
+                raise ValueError("scalar results require exactly one column")
+            row = conn.fetchone()
+            if row is None or conn.fetchone() is not None:
+                raise ValueError(f"{self.result_mode} results require exactly one row")
+            item = row[0] if self.result_mode == "scalar" else dict(zip(columns, row, strict=True))
+            result, _ = self._prepare_xcom(item, 0)
+            return result
         rows: list[dict[str, Any]] = []
         size = 2  # JSON list brackets
         if self.max_xcom_bytes is not None and size > self.max_xcom_bytes:
@@ -168,21 +181,26 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
             if len(rows) >= self.max_xcom_rows:
                 raise ValueError("Result exceeds max_xcom_rows. Use LIMIT or COPY the result to a file.")
             item = dict(zip(columns, row, strict=True))
-            if self.xcom_format == "json":
-                item = _json_value(item)
-            if self.max_xcom_bytes is not None or self.xcom_format == "json":
-                # Validate before commit. Measure the SDK representation, including
-                # type metadata. Never invoke a custom backend here (it may write).
-                try:
-                    encoded = BaseXCom.serialize_value(item)
-                    payload = json.dumps(encoded, ensure_ascii=False, allow_nan=False)
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise ValueError(
-                        "Result cannot be serialized by Airflow. Try xcom_format='json', "
-                        "cast unsupported values or export the result to a file."
-                    ) from exc
-                size += len(payload.encode()) + (2 if rows else 0)
-                if self.max_xcom_bytes is not None and size > self.max_xcom_bytes:
-                    raise ValueError("Result exceeds max_xcom_bytes. Use COPY to export large results.")
+            item, size = self._prepare_xcom(item, size + (2 if rows else 0))
             rows.append(item)
         return rows
+
+    def _prepare_xcom(self, item: Any, size: int) -> tuple[Any, int]:
+        """Convert one result and check the cumulative payload before committing."""
+        if self.xcom_format == "json":
+            item = _json_value(item)
+        if self.max_xcom_bytes is not None or self.xcom_format == "json":
+            # Validate before commit. Measure the SDK representation, including
+            # type metadata. Never invoke a custom backend here (it may write).
+            try:
+                encoded = BaseXCom.serialize_value(item)
+                payload = json.dumps(encoded, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    "Result cannot be serialized by Airflow. Try xcom_format='json', "
+                    "cast unsupported values or export the result to a file."
+                ) from exc
+            size += len(payload.encode())
+            if self.max_xcom_bytes is not None and size > self.max_xcom_bytes:
+                raise ValueError("Result exceeds max_xcom_bytes. Use COPY to export large results.")
+        return item, size
