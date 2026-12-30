@@ -6,7 +6,7 @@ image=${1:-airflow-duckdb:test}
 result=$(docker run --rm --network none \
     -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_REGION=us-east-1 \
     "$image" -json -s "
-        LOAD httpfs; LOAD aws; LOAD azure; LOAD avro; LOAD iceberg;
+        LOAD httpfs; LOAD aws; LOAD azure; LOAD avro; LOAD iceberg; LOAD delta;
         CREATE TEMPORARY SECRET smoke (TYPE s3, PROVIDER credential_chain);
         COPY (SELECT 42 AS answer) TO '/airflow/xcom/return.json' (FORMAT JSON, ARRAY true);
         SELECT * FROM read_json_auto('/airflow/xcom/return.json');

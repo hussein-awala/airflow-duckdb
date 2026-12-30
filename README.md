@@ -189,3 +189,25 @@ for offline use. The smoke test disables networking and checks credentials, JSON
 Give this user write access to any mounted workspace, spill directory and XCom volume. For Kubernetes,
 push your build to a registry accessible to your cluster and set `image=` to that immutable tag.
 Publishing to GHCR remains a manual workflow.
+
+### Lakehouse and cloud storage
+
+The default pod uses the upstream DuckDB 2.0.1 CLI pinned by digest. For offline extension
+loading, build the image from this checkout and set `image` explicitly. The image includes
+Delta, Iceberg and Avro. Load them in a pod with `extensions=("delta", "iceberg")`.
+See [the example SQL](examples/lakehouse/compare.sql) and run it against two temporary tables
+created by independent writers with the following commands.
+
+```bash
+uv sync --python 3.13
+uv pip install -r integration/lake-requirements.txt
+.venv/bin/pytest -q integration/test_lakehouse.py
+```
+
+Pass `azure=AzureBlobConfig(account_name="examplestore")` for the Azure SDK credential
+chain or add `secret_name` to supply Azure SDK environment variables. Use
+`gcs=GCSConfig(secret_name="gcs-hmac")` with a dedicated Kubernetes Secret containing
+`GCS_KEY_ID` and `GCS_SECRET` HMAC credentials. Both classes live in `airflow_duckdb.storage`.
+Only reference Secrets in the task namespace. All keys in each Secret enter the pod
+environment. The operator creates temporary DuckDB secrets for the current process.
+Use paths like `az://reports/daily.parquet` and `gs://example-bucket/daily.parquet`.
