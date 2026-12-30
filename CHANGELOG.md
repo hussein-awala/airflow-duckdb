@@ -8,8 +8,12 @@
   the `local` extra. Airflow now discovers the DuckDB connection type and `@task.duckdb`.
 - Run DuckDB on the worker with native bound parameters and optional transactions.
 - Add DuckDBHook, TaskFlow SQL, sensors, checks, Asset metrics and bounded database lock waits.
-- Wait for a read-only database or a minimum file count and fetch results in batches.
-- Publish Parquet, CSV and JSON files atomically with DuckDBExportOperator.
+- Wait for a database, a file count, a table row count or a competing writer to finish.
+- Bind values from upstream tasks with DuckDBQuery and `@task.duckdb`.
+- Fetch Python or Arrow batches, apply parameter sets with `run_many` and group
+  hook operations in a single transaction.
+- Publish Parquet, CSV, JSON and JSON Lines files atomically with DuckDBExportOperator.
+  Choose compression and enforce inclusive row and file size limits before publication.
 - Validate worker results before transaction commit and opt into portable JSON values
   with `xcom_format="json"` to preserve exact decimals, UUIDs and binary data.
 - Include example DAGs and SQL in source archives so packaged tests can run offline.

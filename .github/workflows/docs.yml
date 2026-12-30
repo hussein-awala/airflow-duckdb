@@ -2,7 +2,14 @@ name: Documentation
 
 on:
   pull_request:
-    paths: ['docs/**', 'mkdocs.yml', '.github/workflows/docs.yml', 'airflow_duckdb/**', 'examples/**']
+    paths:
+      - docs/**
+      - mkdocs.yml
+      - .github/workflows/docs.yml
+      - airflow_duckdb/**
+      - examples/**
+      - scripts/check_docs.py
+      - pyproject.toml
   push:
     branches: [main]
 
@@ -16,17 +23,17 @@ jobs:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
       - run: uvx --python 3.13 --from mkdocs==1.6.1 mkdocs build --strict
-      - name: Run the worker tutorial verbatim
+      - name: Execute worker, Arrow and pod examples with their documented extras
         env:
           AIRFLOW_HOME: ${{ runner.temp }}/airflow
           AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
         run: |
           uv sync --python 3.13 --no-dev --extra local
-          .venv/bin/python - <<'PY'
-          from pathlib import Path
-          code = Path("docs/worker.md").read_text().split("```python\n", 1)[1].split("```", 1)[0]
-          exec(compile(code, "docs/worker.md", "exec"))
-          PY
+          .venv/bin/python scripts/check_docs.py docs/worker.md
+          uv sync --python 3.13 --no-dev --extra local --extra arrow
+          .venv/bin/python scripts/check_docs.py docs/operations.md
+          uv sync --python 3.13 --no-dev --extra kubernetes
+          .venv/bin/python scripts/check_docs.py docs/storage.md
       - uses: actions/upload-artifact@v4
         with:
           name: documentation-site
