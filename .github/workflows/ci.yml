@@ -66,9 +66,15 @@ jobs:
           .venv/bin/airflow dags test duckdb_worker
           .venv/bin/airflow dags test duckdb_quality
           .venv/bin/airflow dags test duckdb_export
+          .venv/bin/airflow dags test duckdb_mapped
           .venv/bin/python - <<'PYTHON'
           import json, os, sqlite3
           with sqlite3.connect(os.path.join(os.environ["AIRFLOW_HOME"], "airflow.db")) as db:
+              mapped = db.execute(
+                  "SELECT task_id, state, count(*) FROM task_instance WHERE dag_id=? "
+                  "GROUP BY task_id, state ORDER BY task_id",
+                  ("duckdb_mapped",),
+              ).fetchall()
               events = db.execute(
                   "SELECT extra FROM asset_event WHERE source_dag_id=? AND source_task_id=?",
                   ("duckdb_quality", "validate"),
@@ -77,6 +83,12 @@ jobs:
                   "SELECT extra FROM asset_event WHERE source_dag_id=? AND source_task_id=?",
                   ("duckdb_export", "publish"),
               ).fetchall()
+          assert mapped == [
+              ("combine", "success", 1),
+              ("partitions", "success", 1),
+              ("summarize", "success", 3),
+              ("verify", "success", 1),
+          ], mapped
           assert len(exports) == 1, exports
           metadata = json.loads(exports[0][0])["duckdb_export"]
           assert metadata["rows"] == 10000
