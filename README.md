@@ -42,8 +42,8 @@ home keeps the example metadata database separate from an existing installation.
   export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples/local"
   export AIRFLOW__CORE__LOAD_EXAMPLES=False
   export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
-  uv run --extra local airflow db migrate
-  uv run --extra local airflow dags test duckdb_worker
+  uv run --no-dev --extra local airflow db migrate
+  uv run --no-dev --extra local airflow dags test duckdb_worker
 )
 ```
 
@@ -73,9 +73,10 @@ row = hook.get_first("SELECT count(*) FROM orders WHERE status = ?", ["open"])
 The same `duckdb_conn_id` and `lock_timeout` options work on DuckDBOperator.
 A positive timeout retries only database file lock acquisition for that many seconds.
 It never replays SQL. Use a single-slot Airflow pool for writers on shared storage.
-Both operators default to a 48 KiB XCom payload budget. The worker counts UTF-8 JSON bytes
-before committing (custom serializers may add overhead). The pod checks the exported file.
-The worker includes Airflow type metadata in its estimate. Use `max_xcom_bytes=None` to
+`DuckDBOperator` and `DuckDBPodOperator` default to a 48 KiB XCom payload budget.
+The pod checks the exported file. The worker counts UTF-8 JSON bytes, including Airflow
+type metadata, before committing. Custom serializers may add overhead.
+Use `max_xcom_bytes=None` to
 disable the budget and native serialization check. For exact decimals, UUIDs and binary
 values, see [portable JSON results](docs/operations.md#choose-a-worker-result-format).
 

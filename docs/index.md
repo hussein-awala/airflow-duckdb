@@ -25,7 +25,7 @@ export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///$AIRFLOW_HOME/airflow.db"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples/local"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
 export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
-uv sync --python 3.13 --extra local
+uv sync --python 3.13 --no-dev --extra local
 .venv/bin/airflow db migrate
 .venv/bin/airflow dags test duckdb_worker
 .venv/bin/airflow dags test duckdb_quality

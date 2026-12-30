@@ -53,4 +53,4 @@ required-imports = ["from __future__ import annotations"]
 combine-as-imports = true
 
 [tool.hatch.build.targets.sdist]
-include = ["airflow_duckdb", "tests"]
+include = ["airflow_duckdb", "tests", "examples/**/*.py", "examples/**/*.sql"]
