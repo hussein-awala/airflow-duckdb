@@ -2,8 +2,18 @@
 
 Use `DuckDBExportOperator` when a downstream task needs more data than fits in
 XCom. DuckDB writes one file directly. Python receives its absolute path, row
-count and byte size. The extension selects Parquet, CSV with a header, or a JSON
-array.
+count and byte size. The filename selects the format.
+
+| Suffix | Contents |
+| --- | --- |
+| `.parquet` | Parquet with DuckDB's default compression or a chosen codec |
+| `.csv` | CSV with a header |
+| `.json` | One JSON array |
+| `.jsonl`, `.ndjson` | One JSON object per line |
+
+Append `.gz` to a text suffix for gzip, for example `orders.jsonl.gz`. For
+Parquet set `parquet_compression` to `zstd`, `snappy`, `gzip` or `uncompressed`.
+Parquet compression is internal, so keep the `.parquet` suffix.
 
 ## Run the example
 
@@ -34,7 +44,11 @@ With separate workers, mount the same directory at the same path on every worker
   that supports hard links. Concurrent tasks cannot silently replace each other's output.
 - Set `overwrite=True` to replace the previous file atomically on success. Give each
   task instance its own destination. Concurrent replacements are last-writer-wins.
-- Use `min_rows` to reject short results before publication. The default allows empty results.
+- Use `min_rows` and `max_rows` for inclusive row limits. Set both to the same
+  value to require an exact count. Empty results are allowed by default.
+- Set `max_bytes` to cap the final file size after compression. DuckDB finishes
+  the staged file before these checks, so allow space for it. Exceeding a limit
+  fails the task and leaves any previous file in place.
 
 Supply a single SELECT query, inline or in a templated SQL file. Bind data values
 with `parameters`. Create the parent directory before the task runs. The operator

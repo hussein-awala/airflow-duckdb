@@ -13,6 +13,8 @@ with DAG("duckdb_export", schedule=None, catchup=False, params={"output_dir": "/
         parameters={"size": 10000},
         destination="{{ params.output_dir }}/duckdb-{{ ti.id }}.parquet",
         min_rows=10000,
+        max_rows=10000,
+        parquet_compression="zstd",
         overwrite=True,
         outlets=[Asset("duckdb://demo/export")],
     )
