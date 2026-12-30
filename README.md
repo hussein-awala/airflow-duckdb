@@ -172,6 +172,11 @@ uv run ruff format --check .
 uv build
 ```
 
+CI pairs Airflow 3.0 with DuckDB 1.5 and current Airflow 3.x with DuckDB 2.x.
+To test the pod's S3 path locally, run `uv run --group storage pytest -q integration`.
+The test starts a temporary server on loopback, reads CSV, exports Parquet, and checks XCom
+using the DuckDB CLI and packaged AWS extensions. It needs no cluster or AWS account.
+
 ## Build and test the pod image
 
 ```bash
