@@ -6,6 +6,7 @@ DuckDB CLI. Start with a worker to try the examples on a laptop.
 | What you need | Start with |
 | --- | --- |
 | Bind Python values to a query | [DuckDBOperator](worker.md) |
+| Export large results without passing rows through XCom | [File exports](export.md) |
 | Write SQL in a Python function | [TaskFlow](worker.md#publish-an-asset) |
 | Check data or wait for a file | [Checks and sensors](worker.md#wait-for-a-file) |
 | Query Delta and Iceberg snapshots | [Lakehouse tutorial](storage.md) |
