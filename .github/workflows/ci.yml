@@ -17,9 +17,11 @@ jobs:
         include:
           - python: '3.11'
             airflow: '3.0.*'
+            duckdb: '1.5.*'
             provider: '10.25.0'
           - python: '3.13'
             airflow: '3.*'
+            duckdb: '2.*'
             provider: '12.*'
     steps:
       - uses: actions/checkout@v6
@@ -31,7 +33,7 @@ jobs:
       - name: Install the wheel and test tools
         run: |
           uv venv --python "${{ matrix.python }}"
-          uv pip install dist/*.whl --group dev \
+          uv pip install dist/*.whl --group dev "duckdb==${{ matrix.duckdb }}" \
             "apache-airflow==${{ matrix.airflow }}" \
             "apache-airflow-providers-cncf-kubernetes==${{ matrix.provider }}"
       - run: .venv/bin/ruff check .
@@ -47,6 +49,12 @@ jobs:
         run: |
           .venv/bin/airflow db migrate
           .venv/bin/airflow dags test duckdb_worker
+
+      - name: Read CSV and write Parquet using a local S3 server
+        if: matrix.airflow == '3.*'
+        run: |
+          uv pip install --group storage
+          .venv/bin/pytest -q integration
 
   image:
     runs-on: ubuntu-latest
