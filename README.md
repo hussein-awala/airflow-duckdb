@@ -3,11 +3,12 @@
 [![CI](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml/badge.svg)](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml)
 
 Run [DuckDB](https://duckdb.org/) SQL from [Apache Airflow](https://airflow.apache.org/).
-Both operators accept inline SQL and templated `.sql` or `.sql.j2` files.
+Operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 
 | Operator | Where SQL runs | Choose it for |
 | --- | --- | --- |
 | [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
+| [DuckDBExportOperator](docs/export.md) | Airflow worker | Atomic Parquet, CSV or JSON publication on a local or shared filesystem |
 | [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
 
 See the [tutorials](docs/index.md) for TaskFlow, Assets, storage and operations. Preview
