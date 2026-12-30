@@ -13,13 +13,16 @@ dependencies = [
     "sqlparse>=0.5.3,<1",
 ]
 
+[project.optional-dependencies]
+local = ["duckdb>=1.5,<3"]
+
 [project.urls]
 Repository = "https://github.com/hussein-awala/airflow-duckdb"
 "Bug Tracker" = "https://github.com/hussein-awala/airflow-duckdb/issues"
 Documentation = "https://github.com/hussein-awala/airflow-duckdb/blob/main/README.md"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff==0.17.8"]
+dev = ["duckdb>=1.5,<3", "pytest>=8", "ruff==0.17.8"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
