@@ -90,3 +90,19 @@ The task returns `schema`, `table` and `rows`. Use `do_xcom_push=False` to skip
 the return value. Asset outlets receive the same metadata in
 `extra["duckdb_import"]`. For custom parsing, explicit types or upserts, use
 `DuckDBOperator` with the appropriate DuckDB reader and SQL.
+
+## Preserve types when loading text
+
+To keep identifiers as strings and amounts as exact decimals, pass
+`column_types={"code": "VARCHAR", "amount": "DECIMAL(9,2)"}` to
+`DuckDBImportOperator`. The mapping goes to DuckDB as a bound parameter.
+
+- CSV uses a header when types are supplied. Overrides follow column names, so
+  column order can change. DuckDB infers the remaining columns.
+- JSON and JSON Lines use the mapping as the complete output schema. Include
+  every field you need. Extra fields are omitted and missing fields can become
+  NULL. This also supplies a schema for an empty JSON array.
+- Parquet supplies its own types. Omit `column_types` for Parquet.
+
+Check conversions with representative files before replacing a table. A
+conversion error rolls back the transaction.
