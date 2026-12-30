@@ -8,6 +8,11 @@
   the `local` extra. Airflow now discovers the DuckDB connection type and `@task.duckdb`.
 - Run DuckDB on the worker with native bound parameters and optional transactions.
 - Add DuckDBHook, TaskFlow SQL, sensors, checks, Asset metrics and bounded database lock waits.
+- Wait for a read-only database or a minimum file count and fetch results in batches.
+- Publish Parquet, CSV and JSON files atomically with DuckDBExportOperator.
+- Validate worker results before transaction commit and opt into portable JSON values
+  with `xcom_format="json"` to preserve exact decimals, UUIDs and binary data.
+- Include example DAGs and SQL in source archives so packaged tests can run offline.
 - Pin the default CLI image, bundle Delta and Iceberg, and support Azure and GCS pod credentials.
 - Control pod databases, resource settings and result limits. Use workload identity or
   Kubernetes Secrets to access S3.

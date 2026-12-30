@@ -29,8 +29,8 @@ Use `DuckDBHook("warehouse").test_connection()` from a task to check access.
 
 ## Result limits
 
-Both operators default to a 48 KiB result limit. The worker also defaults to 1,000
-rows. Use distinct column names and project only the fields needed downstream.
+`DuckDBOperator` and `DuckDBPodOperator` default to a 48 KiB result limit.
+The worker also defaults to 1,000 rows. Use distinct column names and project only the fields needed downstream.
 The worker counts UTF-8 JSON bytes using the Airflow SDK representation,
 including type metadata. With `transactional=True` an unsupported result or size
 violation rolls back the transaction. A custom XCom backend can still fail after
@@ -68,6 +68,22 @@ uv pip install -r requirements-quality.txt
 
 The benchmark reports median aggregate timings on fresh connections and the cost of
 preparing a long script. Compare repeated measurements on similar hardware.
+
+## Test a source archive
+
+The source archive includes the example DAGs and SQL. The tests generate small
+CSV and Parquet inputs when the checkout's demo datasets are absent. After
+installing the development dependencies above, run the suite from the archive.
+
+```bash
+(
+  python="$PWD/.venv/bin/python"
+  archive="$(mktemp -d)"
+  uv build --sdist --out-dir "$archive"
+  tar -xzf "$archive"/*.tar.gz --strip-components=1 -C "$archive"
+  cd "$archive" && "$python" -m pytest -q tests
+)
+```
 
 ## Update the dependency snapshot
 

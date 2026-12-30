@@ -49,17 +49,21 @@ for pods or `'.[local,kubernetes]'` for both. Restart long-running processes
 after installing so Airflow discovers the DuckDB connection type and decorator.
 
 In [the quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py),
-the function decorated with `@task.duckdb(profile=True)` returns SQL at execution time.
+the function decorated with `@task.duckdb(profile=True, xcom_format="json")`
+returns SQL at execution time. The [JSON format](operations.md#choose-a-worker-result-format)
+keeps the decimal amount exact and encodes the binary payload as Base64.
 Import `task` from `airflow.sdk`, or import `duckdb_task` directly from
-`airflow_duckdb.decorators.duckdb` and use `@duckdb_task(profile=True)`. DuckDB runs it and returns the rows
-as dictionaries. The check receives the rows via a bound parameter and expects one
+`airflow_duckdb.decorators.duckdb` and use `@duckdb_task(profile=True, xcom_format="json")`.
+DuckDB runs the query and returns rows as dictionaries.
+The check receives the rows via a bound parameter and expects one
 row of truthy values. NULL, no rows or additional rows fail the check. Put the Asset
 in the check's `outlets` so consumers see only validated results.
 
 Set `profile=True` to capture available timings, rows scanned, memory and I/O metrics
 for the final query. The operator adds these numeric measurements to the event's
 `extra["duckdb"]`. DuckDB may omit metrics for some statement types.
-Use `do_xcom_push=False` for exports. See [result limits](operations.md#result-limits).
+Use [file exports](export.md) to pass only a path, row count and byte size.
+See [result limits](operations.md#result-limits).
 
 ## Wait for a producer
 
