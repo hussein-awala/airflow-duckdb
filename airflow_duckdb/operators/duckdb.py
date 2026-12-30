@@ -14,6 +14,10 @@ from airflow_duckdb.sql import cli_arguments, prepare_query
 class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
     """Runs a task using a KubernetesPodOperator with the DuckDB image."""
 
+    query: str
+    secrets: list
+    callbacks: list
+
     template_fields = (
         *KubernetesPodOperator.template_fields,
         "query",
