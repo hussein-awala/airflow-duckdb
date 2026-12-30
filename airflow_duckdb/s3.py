@@ -79,6 +79,7 @@ class PodCredentials(KubernetesPodOperatorCallback):
         self.name = f"duckdb-secret-{uuid4().hex}"
         self.data = data
         self.namespace = None
+        self.pod_name = None
         self.client = None
 
     def on_pod_manifest_created(self, *, pod_request, client, **kwargs):
@@ -90,9 +91,25 @@ class PodCredentials(KubernetesPodOperatorCallback):
         )
         client.create_namespaced_secret(namespace, secret)
         self.namespace = namespace
+        self.pod_name = pod_request.metadata.name
         self.client = client
 
     def on_pod_creation(self, *, pod, client, **kwargs):
+        if pod is None or pod.metadata is None or not pod.metadata.uid:
+            raise RuntimeError("Cannot establish DuckDB Secret ownership without a pod UID")
+        # A reattached pod can have the same fixed name. Check its actual Secret
+        # references when the API returns a full pod instead of just metadata.
+        if pod.spec is not None:
+            uses_secret = any(
+                source.secret_ref and source.secret_ref.name == self.name
+                for container in pod.spec.containers
+                for source in container.env_from or ()
+            )
+        else:
+            uses_secret = pod.metadata.name == self.pod_name
+        if not uses_secret or pod.metadata.namespace != self.namespace:
+            self.cleanup()
+            return
         owner = k8s.V1OwnerReference(
             api_version="v1", kind="Pod", name=pod.metadata.name, uid=pod.metadata.uid
         )
@@ -108,6 +125,7 @@ class PodCredentials(KubernetesPodOperatorCallback):
         if self.client is not None:
             try:
                 self.client.delete_namespaced_secret(name=self.name, namespace=self.namespace)
+                self.client = None
             except Exception:
                 # A cleanup error must not mask the original task failure or expose API response data.
                 logging.getLogger(__name__).warning(

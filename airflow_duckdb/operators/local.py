@@ -6,8 +6,10 @@ from typing import Any
 
 from airflow.sdk import BaseOperator
 
+from airflow_duckdb.operators._templates import SQLTemplateMixin
 
-class DuckDBOperator(BaseOperator):
+
+class DuckDBOperator(SQLTemplateMixin, BaseOperator):
     """Run trusted SQL in a fresh DuckDB connection on the worker.
 
     Bind positional or named parameters to the final statement with DuckDB's
@@ -15,8 +17,6 @@ class DuckDBOperator(BaseOperator):
     """
 
     template_fields = ("query", "database", "parameters", "config")
-    # Airflow applies template_ext recursively, including to bound data values.
-    template_ext = ()
     template_fields_renderers = {"query": "sql", "parameters": "json", "config": "json"}
 
     def __init__(
@@ -41,13 +41,6 @@ class DuckDBOperator(BaseOperator):
         self.parameters = parameters
         self.config = config
         self.max_xcom_rows = max_xcom_rows
-
-    def render_template(self, content, context, jinja_env=None, seen_oids=None):
-        """Load SQL files only for the query, even if a parameter looks like a path."""
-        if content is self.query and isinstance(content, str) and content.endswith((".sql", ".sql.j2")):
-            env = jinja_env or self.get_template_env()
-            return self._render(env.get_template(content), context)
-        return super().render_template(content, context, jinja_env, seen_oids)
 
     def on_kill(self):
         """Interrupt an active DuckDB query on task cancellation."""
