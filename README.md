@@ -44,6 +44,41 @@ home keeps the example metadata database separate from an existing installation.
 
 The `summary` task returns one row with the run ID and a total of 45. It needs no external data.
 
+## Airflow Connections
+
+Use connection type `duckdb`. Set Host to a database file path or set `database` in Extra.
+An optional `config` object in Extra supplies DuckDB settings. Explicit task settings take priority.
+For MotherDuck use Host `md:warehouse` and store the token in Password, or supply the
+`motherduck_token` worker environment variable. Install the matching MotherDuck extension or
+allow DuckDB to obtain it. Keep tokens out of DAGs, paths and SQL.
+
+```python
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+# Inside a task
+hook = DuckDBHook(duckdb_conn_id="warehouse", read_only=True, lock_timeout=5)
+row = hook.get_first("SELECT count(*) FROM orders WHERE status = ?", ["open"])
+```
+
+The same `duckdb_conn_id` and `lock_timeout` options work on DuckDBOperator.
+A positive timeout retries only database file lock acquisition for that many seconds.
+It never replays SQL. Use a single-slot Airflow pool for writers on shared storage.
+Both operators default to a 48 KiB XCom payload budget. The worker counts UTF-8 JSON bytes
+before committing (custom serializers may add overhead). The pod checks the exported file.
+Use `max_xcom_bytes=None` to disable the budget.
+
+## TaskFlow, checks and sensors
+
+Run `airflow dags test duckdb_quality` with the quick start settings. The
+[example](examples/local/quality.py) uses `@duckdb_task` to return a SQL string, passes its
+rows to a `DuckDBCheckOperator` and publishes an Asset after the check. Checks require
+exactly one row with every cell truthy. Enable `profile=True` to log numeric metrics and
+attach them to outlet events when DuckDB returns a profile.
+
+Use `airflow_duckdb.sensors.duckdb.DuckDBSensor` with one of `query` (truthy first cell),
+`table` (plus optional `schema`) or `file_pattern` (glob). Each poke releases its connection.
+Use `mode="reschedule"` for long waits.
+
 ## Run on an Airflow worker
 
 Use `DuckDBOperator` for in-process execution without a Kubernetes cluster.

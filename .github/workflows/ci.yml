@@ -49,6 +49,7 @@ jobs:
         run: |
           .venv/bin/airflow db migrate
           .venv/bin/airflow dags test duckdb_worker
+          .venv/bin/airflow dags test duckdb_quality
 
       - name: Exercise S3, cloud credential setup and lakehouse snapshots
         if: matrix.airflow == '3.*'
