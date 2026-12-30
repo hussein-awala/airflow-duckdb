@@ -79,17 +79,35 @@ values for `schema` and `table`. Dots inside either name are literal.
 | --- | --- |
 | `create` (default) | Fails if the target already exists |
 | `replace` | Recreates the table, including its schema, so previous constraints and indexes are lost |
+| `refresh` | Deletes rows and inserts by name in one transaction, preserving an existing table's schema, defaults, indexes and constraints |
 | `append` | Inserts into an existing table by column name. A retry can add duplicate rows |
 
 Set `min_rows` or `max_rows` to validate the number of incoming rows before
 commit. With export metadata the import also checks the reported row count.
 A failed check or SQL error rolls back the load, including a replacement.
 Matching row counts alone cannot detect changes to individual values.
+Use `min_rows=1` with `refresh` when an empty file should leave existing data
+in place. A refresh requires an existing table and respects foreign keys.
 
 The task returns `schema`, `table` and `rows`. Use `do_xcom_push=False` to skip
 the return value. Asset outlets receive the same metadata in
-`extra["duckdb_import"]`. For custom parsing, explicit types or upserts, use
+`extra["duckdb_import"]`. For custom parsing or upserts, use
 `DuckDBOperator` with the appropriate DuckDB reader and SQL.
+
+## Match CSV settings
+
+Pass the same options to the export and import operators. The file metadata
+does not carry parsing settings. For example, use `csv_delimiter="|"`,
+`csv_header=True` and `csv_null="NA"` on both sides for pipe-delimited data.
+These options also work with gzip.
+
+- Use one ASCII separator such as a tab (`"\t"`). Double quotes, NUL and
+  line breaks are reserved.
+- Exports include a header by default. Imports normally detect it. Set
+  `csv_header=False` for headerless files and omit named `column_types`.
+- With an explicit NULL marker, unquoted `NA` represents SQL NULL, quoted
+  `"NA"` stays text and an empty string stays empty in a VARCHAR column.
+  Keep the marker free of the separator, double quotes, NUL and line breaks.
 
 ## Preserve types when loading text
 
