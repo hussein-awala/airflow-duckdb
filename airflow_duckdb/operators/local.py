@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from airflow.sdk import BaseOperator
+from airflow.sdk import Asset, BaseOperator
 
+from airflow_duckdb.hooks.duckdb import DuckDBHook, driver
 from airflow_duckdb.operators._templates import SQLTemplateMixin
 
 
@@ -16,16 +18,20 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
     native driver. Enable do_xcom_push to return a small list of row dictionaries.
     """
 
-    template_fields = ("query", "database", "parameters", "config")
+    template_fields: tuple[str, ...] = ("query", "database", "parameters", "config", "duckdb_conn_id")
     template_fields_renderers = {"query": "sql", "parameters": "json", "config": "json"}
 
     def __init__(
         self,
         *,
         query: str,
-        database: str = ":memory:",
+        database: str | None = None,
+        duckdb_conn_id: str | None = None,
+        lock_timeout: float = 0,
+        max_xcom_bytes: int | None = 48 * 1024,
         read_only: bool = False,
         transactional: bool = False,
+        profile: bool = False,
         parameters: dict[str, Any] | list[Any] | tuple[Any, ...] | None = None,
         config: dict[str, Any] | None = None,
         do_xcom_push: bool = False,
@@ -35,8 +41,12 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         super().__init__(do_xcom_push=do_xcom_push, **kwargs)
         self.query = query
         self.database = database
+        self.duckdb_conn_id = duckdb_conn_id
+        self.lock_timeout = lock_timeout
+        self.max_xcom_bytes = max_xcom_bytes
         self.read_only = read_only
         self.transactional = transactional
+        self.profile = profile
         self._connection = None
         self.parameters = parameters
         self.config = config
@@ -47,22 +57,31 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
         if self._connection is not None:
             self._connection.interrupt()
 
-    def execute(self, context) -> list[dict[str, Any]] | None:
-        try:
-            import duckdb
-        except ModuleNotFoundError as exc:
-            if exc.name != "duckdb":
-                raise
-            raise ModuleNotFoundError("Install airflow-duckdb[local] on the worker") from exc
+    def get_hook(self):
+        return DuckDBHook(
+            self.duckdb_conn_id,
+            database=self.database,
+            read_only=self.read_only,
+            config=self.config,
+            lock_timeout=self.lock_timeout,
+        )
 
+    def execute(self, context):
+        duckdb = driver()
+        if self.max_xcom_bytes is not None and (
+            type(self.max_xcom_bytes) is not int or self.max_xcom_bytes < 1
+        ):
+            raise ValueError("max_xcom_bytes must be a positive integer or None")
         if type(self.max_xcom_rows) is not int or self.max_xcom_rows < 1:
             raise ValueError("max_xcom_rows must be a positive integer")
         if not isinstance(self.query, str) or not self.query.strip():
             raise ValueError("query must render to a non-empty SQL string")
-        with duckdb.connect(self.database, read_only=self.read_only, config=self.config or {}) as conn:
+        with self.get_hook().get_conn() as conn:
             statements = conn.extract_statements(self.query)
             if not statements:
                 raise ValueError("query must contain at least one SQL statement")
+            if self.profile:
+                conn.execute("SET enable_profiling='no_output'")
             if self.transactional:
                 if any(stmt.type == duckdb.StatementType.TRANSACTION for stmt in statements):
                     raise ValueError("Remove explicit transaction statements when transactional=True")
@@ -72,18 +91,60 @@ class DuckDBOperator(SQLTemplateMixin, BaseOperator):
             self._connection = conn
             try:
                 conn.execute(self.query, self.parameters)
-                result = self._fetch_result(conn) if self.do_xcom_push else None
+                result = self._consume_result(conn)
+                metrics = self._profile_metrics(conn) if self.profile else {}
                 if self.transactional:
                     conn.commit()
+                if metrics:
+                    self.log.info("DuckDB query metrics %s", metrics)
+                    if "outlet_events" in context:
+                        for asset in self.outlets:
+                            if isinstance(asset, Asset):
+                                event = context["outlet_events"][asset]
+                                event.extra = {**(event.extra or {}), "duckdb": metrics}
                 return result
             finally:
                 self._connection = None
 
-    def _fetch_result(self, conn) -> list[dict[str, Any]]:
+    @staticmethod
+    def _profile_metrics(conn) -> dict[str, int | float]:
+        # DuckDB 2 groups metrics by category. Never emit raw profiles (SQL and paths).
+        try:
+            data = json.loads(conn.get_profiling_information())
+        except (driver().Error, ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        query = data.get("query", data)
+        system = data.get("system", data)
+        io = data.get("io", data)
+        values = {
+            "latency_seconds": query.get("total_time", query.get("latency")),
+            "cpu_seconds": query.get("cpu_time"),
+            "rows_scanned": query.get("total_rows_scanned", query.get("cumulative_rows_scanned")),
+            "peak_memory_bytes": system.get("peak_buffer_memory", system.get("system_peak_buffer_memory")),
+            "bytes_read": io.get("total_bytes_read"),
+            "bytes_written": io.get("total_bytes_written"),
+        }
+        return {key: value for key, value in values.items() if isinstance(value, (int, float))}
+
+    def _consume_result(self, conn):
+        if not self.do_xcom_push:
+            return None
         columns = [column[0] for column in conn.description]
         if len(set(columns)) != len(columns):
             raise ValueError("Use unique column aliases for XCom results")
-        rows = conn.fetchmany(self.max_xcom_rows + 1)
-        if len(rows) > self.max_xcom_rows:
-            raise ValueError("Result exceeds max_xcom_rows. Use LIMIT or COPY the result to a file.")
-        return [dict(zip(columns, row, strict=True)) for row in rows]
+        rows: list[dict[str, Any]] = []
+        size = 2  # JSON list brackets
+        if self.max_xcom_bytes is not None and size > self.max_xcom_bytes:
+            raise ValueError("Result exceeds max_xcom_bytes")
+        while (row := conn.fetchone()) is not None:
+            if len(rows) >= self.max_xcom_rows:
+                raise ValueError("Result exceeds max_xcom_rows. Use LIMIT or COPY the result to a file.")
+            item = dict(zip(columns, row, strict=True))
+            if self.max_xcom_bytes is not None:
+                size += len(json.dumps(item, default=str, ensure_ascii=False).encode()) + (2 if rows else 0)
+                if size > self.max_xcom_bytes:
+                    raise ValueError("Result exceeds max_xcom_bytes. Use COPY to export large results.")
+            rows.append(item)
+        return rows
