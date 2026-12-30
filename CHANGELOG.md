@@ -9,6 +9,13 @@
 - Run DuckDB on the worker with native bound parameters and optional transactions.
 - Add DuckDBHook, TaskFlow SQL, sensors, checks, Asset metrics and bounded database lock waits.
 - Wait for a database, a file count, a table row count or a competing writer to finish.
+- Filter files by age and byte size before counting them. Validate named assertions
+  and optionally require Boolean results from checks.
+- Return one row or a scalar from worker tasks and map TaskFlow queries over partitions.
+- Configure DuckDB through the Airflow connection form. File connection tests
+  now open existing databases read-only and leave missing paths untouched.
+- Import Parquet, CSV and JSON into persistent tables with transactional row
+  limits, optional text column types and Asset metrics.
 - Bind values from upstream tasks with DuckDBQuery and `@task.duckdb`.
 - Fetch Python or Arrow batches, apply parameter sets with `run_many` and group
   hook operations in a single transaction.
@@ -23,6 +30,7 @@
 - Preserve quoted SQL and literal dollar signs in pod arguments. Enforce the XCom file
   budget before the sidecar reads a result.
 - Exercise worker DAGs, S3 transfers, image startup and real pod lifecycle behavior in CI.
+- Run the worker examples on Airflow 3.0, 3.1, 3.2, 3.3 and the latest 3.x.
 
 ## Release procedure
 
