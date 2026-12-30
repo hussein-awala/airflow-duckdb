@@ -6,11 +6,14 @@ import math
 import os
 import time
 from contextlib import contextmanager
+from itertools import islice
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
+
+    from duckdb import DuckDBPyConnection
 
 try:
     from airflow.sdk import BaseHook
@@ -129,6 +132,44 @@ class DuckDBHook(BaseHook):
         """Execute trusted SQL with optional bound values."""
         with self.get_conn() as conn:
             conn.execute(sql, parameters)
+
+    @contextmanager
+    def transaction(self) -> Iterator[DuckDBPyConnection]:
+        """Commit on success. Closing rolls back an unfinished transaction on errors."""
+        with self.get_conn() as conn:
+            conn.begin()
+            yield conn
+            conn.commit()
+
+    def run_many(self, sql: str, rows: Iterable[tuple | list | dict], *, batch_size: int = 1000) -> int:
+        """Execute one DML statement per parameter set and commit all batches together.
+
+        Return the number of input rows processed, independent of how many rows changed.
+        """
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError("sql must be a non-empty SQL string")
+        source = iter(rows)
+        batch = list(islice(source, batch_size))
+        if not batch:
+            return 0
+        processed = 0
+        with self.transaction() as conn:
+            statements = conn.extract_statements(sql)
+            kind = driver().StatementType
+            if len(statements) != 1 or statements[0].type not in (
+                kind.INSERT,
+                kind.UPDATE,
+                kind.DELETE,
+                kind.MERGE_INTO,
+            ):
+                raise ValueError("run_many requires one INSERT, UPDATE, DELETE or MERGE statement")
+            while batch:
+                conn.executemany(sql, batch)
+                processed += len(batch)
+                batch = list(islice(source, batch_size))
+        return processed
 
     def test_connection(self) -> tuple[bool, str]:
         """Run the Airflow connection check without exposing driver exception details."""
