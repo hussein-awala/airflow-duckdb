@@ -37,6 +37,7 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         memory_limit: str | None = None,
         temp_directory: str | None = None,
         xcom_limit: int | None = None,
+        max_xcom_bytes: int | None = 48 * 1024,
         **kwargs,
     ):
         self.database = database
@@ -45,6 +46,7 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         self.memory_limit = memory_limit
         self.temp_directory = temp_directory
         self.xcom_limit = xcom_limit
+        self.max_xcom_bytes = max_xcom_bytes
         self._options_active = False
         self.query = query
         self.s3_fs_config = s3_fs_config
@@ -67,7 +69,9 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         if self._options_active:
             yield
             return
-        query = prepare_query(self.query, push=self.do_xcom_push, xcom_limit=self.xcom_limit)
+        query = prepare_query(
+            self.query, push=self.do_xcom_push, xcom_limit=self.xcom_limit, max_xcom_bytes=self.max_xcom_bytes
+        )
         config = self.s3_fs_config
         credentials = None
         secret_name = None
