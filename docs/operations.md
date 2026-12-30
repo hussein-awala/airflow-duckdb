@@ -64,6 +64,7 @@ uv pip install -r requirements-quality.txt
 .venv/bin/mypy airflow_duckdb benchmarks
 .venv/bin/python -m pytest -q --cov=airflow_duckdb --cov-branch
 .venv/bin/python benchmarks/worker.py
+.venv/bin/python scripts/check_docs.py docs/worker.md docs/operations.md docs/storage.md
 ```
 
 The benchmark reports median aggregate timings on fresh connections and the cost of

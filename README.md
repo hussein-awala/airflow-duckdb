@@ -8,7 +8,7 @@ Operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 | Operator | Where SQL runs | Choose it for |
 | --- | --- | --- |
 | [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
-| [DuckDBExportOperator](docs/export.md) | Airflow worker | Atomic Parquet, CSV or JSON publication on a local or shared filesystem |
+| [DuckDBExportOperator](docs/export.md) | Airflow worker | Atomic Parquet, CSV, JSON and JSON Lines files with optional compression |
 | [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
 
 See the [tutorials](docs/index.md) for TaskFlow, Assets, storage and operations. Preview
@@ -27,7 +27,8 @@ python -m pip install "apache-airflow==${AIRFLOW_VERSION}" '.[local]'
 ```
 
 Install on the DAG processor and workers. For pod-only deployments, replace `'.[local]'` with `'.[kubernetes]'`
-to omit the DuckDB Python package. Use `'.[local,kubernetes]'` for both. Build the [pod image](#build-and-test-the-pod-image)
+to omit the DuckDB Python package. Use `'.[local,kubernetes]'` for both, or
+`'.[local,arrow]'` for worker tasks that read Arrow batches. Build the [pod image](#build-and-test-the-pod-image)
 separately. Pin both the source revision and image tag for deployments.
 
 ## Quick start
@@ -80,17 +81,30 @@ Use `max_xcom_bytes=None` to
 disable the budget and native serialization check. For exact decimals, UUIDs and binary
 values, see [portable JSON results](docs/operations.md#choose-a-worker-result-format).
 
+## Read and write batches
+
+| Workflow | API |
+| --- | --- |
+| Iterate over bounded batches of tuples | [`get_batches`](docs/operations.md#process-rows-in-batches) |
+| Preserve column types in Arrow batches | [`get_arrow_batches`](docs/operations.md#read-arrow-batches) |
+| Apply a generator of bound parameter sets atomically | [`run_many`](docs/operations.md#write-batches-in-one-transaction) |
+| Combine SQL statements with Python validation | [`transaction`](docs/operations.md#write-batches-in-one-transaction) |
+| Send a file path and counts to another task | [`DuckDBExportOperator`](docs/export.md) |
+
 ## TaskFlow, checks and sensors
 
 Run `airflow dags test duckdb_quality` with the quick start settings. The
-[example](examples/local/quality.py) uses `@task.duckdb` to return a SQL string, passes its
-rows to a `DuckDBCheckOperator` and publishes an Asset after the check. Checks require
+[example](examples/local/quality.py) uses `@task.duckdb` to return a
+[DuckDBQuery with bound values](docs/worker.md#bind-taskflow-values), passes result rows
+to a `DuckDBCheckOperator` and publishes an Asset after the check. Checks require
 exactly one row with every cell truthy. Enable `profile=True` to log numeric metrics and
 attach them to outlet events when DuckDB returns a profile.
 
 Use `airflow_duckdb.sensors.duckdb.DuckDBSensor` with one of `query` (truthy first cell),
 `table` (plus optional `schema`) or `file_pattern` (glob). Each poke releases its connection.
-Use `mode="reschedule"` for long waits.
+Use `mode="reschedule"` for long waits. Set `min_files` for partitioned inputs or
+`min_rows` for table loads. Enable [`wait_on_lock`](docs/worker.md#wait-for-a-producer)
+to wait for a competing writer to finish.
 
 ## Run on an Airflow worker
 
