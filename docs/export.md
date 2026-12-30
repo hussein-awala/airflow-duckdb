@@ -106,3 +106,17 @@ To keep identifiers as strings and amounts as exact decimals, pass
 
 Check conversions with representative files before replacing a table. A
 conversion error rolls back the transaction.
+
+## Verify an exported file
+
+Use `checksum=True` on the export and pass `source=publish.output` to the
+import. The export adds a lowercase `sha256` digest to XCom and Asset metadata
+before publication. The digest covers the final bytes, including compression.
+This adds one sequential file read on each side.
+
+Import treats an export path literally, even if its name contains brackets.
+It checks the reported byte size and optional checksum before opening the
+database, then checks the file identity, size and modification time again
+before commit. A detected change fails the task. Use immutable, run-specific
+paths because these checks cannot prevent concurrent writes. Plain string
+paths still allow globs and carry no integrity metadata.
