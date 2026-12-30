@@ -126,3 +126,31 @@ By default a conflicting database lock fails the poke after any configured
 `lock_timeout`. With `wait_on_lock=True`, a conflicting lock at connection time
 causes another poke until the sensor times out. Other I/O errors still fail.
 Prefer a short lock timeout in reschedule mode to release the worker promptly.
+
+## Require Boolean checks
+
+With the default truthiness rule a nonempty string such as `'false'` passes.
+Use `strict_boolean=True` to accept only SQL Boolean true values. To detect a
+missing, renamed or reordered assertion, declare the exact column names in
+order. Failures then identify the failed checks by name. Without
+`expected_columns` the error uses one-based positions.
+
+```python
+from airflow_duckdb.operators.check import DuckDBCheckOperator
+
+verify = DuckDBCheckOperator(
+    task_id="verify",
+    duckdb_conn_id="warehouse",
+    query="""
+        SELECT count(*) > 0 AS has_rows,
+               count(*) = count(order_id) AS has_ids,
+               count(*) = count(DISTINCT order_id) AS unique_ids
+        FROM orders
+    """,
+    strict_boolean=True,
+    expected_columns=["has_rows", "has_ids", "unique_ids"],
+)
+```
+
+With `transactional=True`, a failed assertion rolls back database changes made
+by earlier statements in the same task.
