@@ -38,6 +38,7 @@ class DuckDBImportOperator(BaseOperator):
         table: str,
         schema: str = "main",
         mode: Literal["create", "replace", "append"] = "create",
+        column_types: dict[str, str] | None = None,
         min_rows: int = 0,
         max_rows: int | None = None,
         database: str | None = None,
@@ -52,6 +53,7 @@ class DuckDBImportOperator(BaseOperator):
         self.schema = schema
         self.table = table
         self.mode = mode
+        self.column_types = column_types
         self.min_rows = min_rows
         self.max_rows = max_rows
         self.database = database
@@ -80,6 +82,25 @@ class DuckDBImportOperator(BaseOperator):
         reader = _READERS.get(path.suffix.lower())
         if reader is None:
             raise ValueError("source must end in .parquet, .csv, .json, .jsonl or .ndjson")
+        parameters: list[Any] = [source]
+        options = ""
+        if self.column_types is not None:
+            if reader == "read_parquet":
+                raise ValueError("column_types is for CSV and JSON. Parquet already contains a schema.")
+            if (
+                not isinstance(self.column_types, dict)
+                or not self.column_types
+                or any(
+                    not isinstance(value, str) or not value.strip()
+                    for pair in self.column_types.items()
+                    for value in pair
+                )
+            ):
+                raise ValueError("column_types requires a non-empty mapping of column names to type names")
+            # CSV overrides are keyed by the header, even when columns are reordered.
+            # JSON needs a complete projection, including for an empty array.
+            options = ", header=true, types=?" if reader == "read_csv" else ", columns=?"
+            parameters.append(self.column_types)
         if type(self.min_rows) is not int or self.min_rows < 0:
             raise ValueError("min_rows must be a nonnegative integer")
         if self.max_rows is not None and (type(self.max_rows) is not int or self.max_rows < self.min_rows):
@@ -107,7 +128,9 @@ class DuckDBImportOperator(BaseOperator):
             }[self.mode]
             self._connection = conn
             try:
-                count = conn.execute(f"{command} SELECT * FROM {reader}(?)", [source]).fetchone()[0]
+                count = conn.execute(f"{command} SELECT * FROM {reader}(?{options})", parameters).fetchone()[
+                    0
+                ]
             finally:
                 self._connection = None
             if expected is not None and count != expected:
