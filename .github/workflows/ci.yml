@@ -49,6 +49,7 @@ jobs:
         run: |
           .venv/bin/airflow db migrate
           .venv/bin/airflow dags test duckdb_worker
+          .venv/bin/airflow dags test duckdb_quality
 
       - name: Read CSV and write Parquet using a local S3 server
         if: matrix.airflow == '3.*'
