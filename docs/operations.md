@@ -100,6 +100,27 @@ uvx --python 3.13 --from poetry==2.5.4 poetry lock
 uvx --python 3.13 --from poetry==2.5.4 poetry check --lock
 ```
 
+## Read Arrow batches
+
+Install `.[local,arrow]` on workers that need PyArrow. For columnar processing,
+`get_arrow_batches` exposes a PyArrow RecordBatchReader with the query schema,
+including when no rows match. It accepts a single SELECT with optional bound
+parameters. Consume the reader inside the context to release the file lock
+even if you exit early.
+
+```python
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+hook = DuckDBHook()
+with hook.get_arrow_batches("FROM range($n)", {"n": 10000}, batch_size=2048) as reader:
+    assert reader.schema.names == ["range"]
+    assert sum(batch.num_rows for batch in reader) == 10000
+```
+
+This avoids building Python tuples for each row. The batch size controls
+the Arrow output. DuckDB can still use memory for query execution. Write large
+results to shared storage and send only metadata through XCom.
+
 ## Process rows in batches
 
 Use `get_records` for small results and `get_batches` to limit the number of

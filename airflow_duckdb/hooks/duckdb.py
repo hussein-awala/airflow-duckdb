@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from duckdb import DuckDBPyConnection
+    from pyarrow import RecordBatchReader
 
 try:
     from airflow.sdk import BaseHook
@@ -122,6 +123,27 @@ class DuckDBHook(BaseHook):
         with self.get_conn() as conn:
             cursor = conn.execute(sql, parameters)
             yield iter(lambda: cursor.fetchmany(batch_size), [])
+
+    @contextmanager
+    def get_arrow_batches(
+        self, sql: str, parameters=None, *, batch_size: int = 65536
+    ) -> Iterator[RecordBatchReader]:
+        """Yield a PyArrow RecordBatchReader for a single SELECT, tied to this context."""
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        try:
+            import pyarrow  # noqa: F401
+        except ModuleNotFoundError as exc:
+            if exc.name != "pyarrow":
+                raise
+            raise ModuleNotFoundError("Install airflow-duckdb[local,arrow] on the worker") from exc
+        with self.get_conn() as conn:
+            statements = conn.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != driver().StatementType.SELECT:
+                raise ValueError("Arrow batches require exactly one SELECT query")
+            relation = conn.sql(sql, params=parameters)
+            with relation.to_arrow_reader(batch_size) as reader:
+                yield reader
 
     def get_records(self, sql: str, parameters=None) -> list[tuple]:
         """Return all rows as tuples. Use get_batches for large results."""
