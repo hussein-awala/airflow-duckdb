@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from airflow.sdk import BaseSensorOperator
 
-from airflow_duckdb.hooks.duckdb import DuckDBHook
+from airflow_duckdb.hooks.duckdb import DuckDBHook, driver
 from airflow_duckdb.operators._templates import SQLTemplateMixin
 
 
@@ -20,10 +20,11 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         table: str | None = None,
         schema: str = "main",
         file_pattern: str | None = None,
+        min_files: int = 1,
         parameters=None,
         database: str | None = None,
         duckdb_conn_id: str | None = None,
-        read_only: bool = False,
+        read_only: bool | None = None,
         lock_timeout: float = 0,
         **kwargs,
     ):
@@ -32,6 +33,11 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             raise ValueError("Provide exactly one of query, table or file_pattern")
         if parameters is not None and query is None:
             raise ValueError("parameters require a query")
+        if type(min_files) is not int or min_files < 1:
+            raise ValueError("min_files must be a positive integer")
+        if min_files != 1 and file_pattern is None:
+            raise ValueError("min_files requires file_pattern")
+        self.min_files = min_files
         self.query = query
         self.table = table
         self.schema = schema
@@ -39,7 +45,7 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         self.parameters = parameters
         self.database = database
         self.duckdb_conn_id = duckdb_conn_id
-        self.read_only = read_only
+        self.read_only = False if read_only is None and table is None else read_only
         self.lock_timeout = lock_timeout
 
     def poke(self, context) -> bool:
@@ -49,15 +55,28 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             read_only=self.read_only,
             lock_timeout=self.lock_timeout,
         )
+        parameters: list | tuple | dict | None
         if self.table is not None:
-            row = hook.get_first(
-                "SELECT EXISTS (FROM duckdb_tables() WHERE schema_name = ? AND table_name = ?)",
-                [self.schema, self.table],
+            sql = (
+                "SELECT EXISTS (FROM duckdb_tables() WHERE database_name = current_database() "
+                "AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?))"
             )
+            parameters = [self.schema, self.table]
         elif self.file_pattern is not None:
-            row = hook.get_first("SELECT EXISTS (FROM glob(?))", [self.file_pattern])
+            sql = "SELECT count(*) >= ? FROM (FROM glob(?) LIMIT ?)"
+            parameters = [self.min_files, self.file_pattern, self.min_files]
         else:
             if not isinstance(self.query, str) or not self.query.strip():
                 raise ValueError("query must render to a non-empty SQL string")
-            row = hook.get_first(self.query, self.parameters)
-        return bool(row and row[0])
+            sql, parameters = self.query, self.parameters
+        try:
+            conn = hook.get_conn()
+        except driver().IOException as exc:
+            # Only a missing read-only database is a wait condition. Failures
+            # while reading query inputs or opening corrupt files must surface.
+            if "in read-only mode: database does not exist" in str(exc):
+                return False
+            raise
+        with conn:
+            row = conn.execute(sql, parameters).fetchone()
+            return bool(row and row[0])
