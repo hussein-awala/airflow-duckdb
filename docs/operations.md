@@ -244,3 +244,20 @@ Use the yielded connection for all statements in `transaction()`. Other hook
 methods open independent connections. Let the context manager commit or roll
 back. External file writes are outside the transaction. For large files prefer
 a single `INSERT INTO ... SELECT ... FROM read_parquet(...)` over Python rows.
+
+## Inspect a database from Python
+
+Use `DuckDBHook(database=path, read_only=True)` to inspect an existing file.
+Each method opens its own connection. Use a single transaction if several
+reads must observe the same snapshot.
+
+- `hook.table_exists("orders", schema="sales")` checks for a physical table.
+- `hook.get_columns("orders", schema="sales")` returns the declared names and
+  DuckDB types in column order. Views are included. A missing object returns
+  an empty dictionary. Schema and object names are separate, literal values.
+- `hook.get_scalar("SELECT count(*) FROM sales.orders WHERE id > ?", [42])`
+  requires one SELECT with one row and one column. SQL NULL returns `None`.
+  An empty result or an extra row or column raises `ValueError`.
+- `hook.get_dict_batches` works like `get_batches` and returns dictionaries
+  keyed by column name. Use unique SQL aliases. Close the context when you
+  stop iterating to release the connection.

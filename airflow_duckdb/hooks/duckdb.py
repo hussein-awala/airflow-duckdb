@@ -128,6 +128,52 @@ class DuckDBHook(BaseHook):
         with self.get_conn() as conn:
             return conn.execute(sql, parameters).fetchone()
 
+    def get_scalar(self, sql: str, parameters=None):
+        """Require one SELECT returning exactly one cell. Preserve SQL NULL as None."""
+        with self.get_conn() as conn:
+            statements = conn.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != driver().StatementType.SELECT:
+                raise ValueError("get_scalar requires exactly one SELECT query")
+            cursor = conn.execute(sql, parameters)
+            rows = cursor.fetchmany(2)
+            if len(rows) != 1 or len(rows[0]) != 1:
+                raise ValueError("get_scalar requires exactly one row and one column")
+            return rows[0][0]
+
+    def table_exists(self, table: str, *, schema: str = "main") -> bool:
+        """Check the current catalog for a physical table, excluding views."""
+        return self.get_scalar(
+            "SELECT EXISTS (FROM duckdb_tables() WHERE database_name = current_database() "
+            "AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?))",
+            [schema, table],
+        )
+
+    def get_columns(self, table: str, *, schema: str = "main") -> dict[str, str]:
+        """Return ordered names and types for a table or view, or {} if absent."""
+        return dict(
+            self.get_records(
+                "SELECT column_name, data_type FROM duckdb_columns() "
+                "WHERE database_name = current_database() "
+                "AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?) ORDER BY column_index",
+                [schema, table],
+            )
+        )
+
+    @contextmanager
+    def get_dict_batches(
+        self, sql: str, parameters=None, *, batch_size: int = 1000
+    ) -> Iterator[Iterator[list[dict]]]:
+        """Stream named rows, rejecting duplicate column names before yielding any batch."""
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        with self.get_conn() as conn:
+            cursor = conn.execute(sql, parameters)
+            names = [field[0] for field in cursor.description]
+            if len(set(names)) != len(names):
+                raise ValueError("get_dict_batches requires unique column names. Use SQL aliases.")
+            batches = iter(lambda: cursor.fetchmany(batch_size), [])
+            yield ([dict(zip(names, row, strict=True)) for row in batch] for batch in batches)
+
     @contextmanager
     def get_batches(
         self, sql: str, parameters=None, *, batch_size: int = 1000
