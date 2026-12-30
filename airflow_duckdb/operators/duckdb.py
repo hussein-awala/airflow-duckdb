@@ -9,6 +9,9 @@ from airflow.providers.cncf.kubernetes.secret import Secret
 from airflow_duckdb.operators._templates import SQLTemplateMixin
 from airflow_duckdb.s3 import PodCredentials, S3FSConfig
 from airflow_duckdb.sql import cli_arguments, prepare_query
+from airflow_duckdb.storage import AzureBlobConfig, GCSConfig, load_extensions
+
+DEFAULT_IMAGE = "duckdb/duckdb:2.0.1@sha256:bea79f93bb3af272364f74739bf14348d12cc7f998e743258c9bbbd0915b2f95"
 
 
 class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
@@ -18,6 +21,8 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         *KubernetesPodOperator.template_fields,
         "query",
         "s3_fs_config",
+        "azure",
+        "gcs",
         "database",
         "memory_limit",
         "temp_directory",
@@ -28,9 +33,12 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         self,
         query: str,
         s3_fs_config: S3FSConfig | None = None,
-        image: str = "ghcr.io/hussein-awala/airflow-duckdb:latest",
+        image: str = DEFAULT_IMAGE,
         name: str = "duckdb",
         *,
+        azure: AzureBlobConfig | None = None,
+        gcs: GCSConfig | None = None,
+        extensions: tuple[str, ...] = (),
         database: str | None = None,
         read_only: bool = False,
         threads: int | None = None,
@@ -40,6 +48,11 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         max_xcom_bytes: int | None = 48 * 1024,
         **kwargs,
     ):
+        self.azure = azure
+        self.gcs = gcs
+        self.extensions = extensions
+        if image == DEFAULT_IMAGE:
+            kwargs.setdefault("cmds", ["/duckdb", "-bail"])
         self.database = database
         self.read_only = read_only
         self.threads = threads
@@ -59,7 +72,7 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
     def render_template(self, content, context, jinja_env=None, seen_oids=None):
         # Nested objects are rendered in place by Airflow. Each task needs its own
         # copy, including when a shared config is passed through partial/expand.
-        if isinstance(content, S3FSConfig):
+        if isinstance(content, (S3FSConfig, AzureBlobConfig, GCSConfig)):
             content = copy(content)
         return super().render_template(content, context, jinja_env, seen_oids)
 
@@ -81,8 +94,15 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
             credentials = PodCredentials(data) if data else None
             secret_name = credentials.name if credentials else config.secret_name
 
+        names = [secret_name] if secret_name else []
+        for storage in (self.azure, self.gcs):
+            if storage:
+                query = f"{storage.setup_sql()}\n{query}"
+                if storage.secret_name:
+                    names.append(storage.secret_name)
+
         self.arguments = cli_arguments(
-            query,
+            load_extensions(self.extensions) + query,
             database=self.database,
             read_only=self.read_only,
             threads=self.threads,
@@ -92,8 +112,8 @@ class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
         secrets, callbacks = self.secrets, self.callbacks
         self._options_active = True
         try:
-            if secret_name:
-                self.secrets = [*secrets, Secret("env", None, secret=secret_name)]
+            if names:
+                self.secrets = [*secrets, *(Secret("env", None, secret=n) for n in dict.fromkeys(names))]
             if credentials:
                 self.callbacks = [credentials, *callbacks]
             yield

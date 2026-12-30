@@ -50,10 +50,10 @@ jobs:
           .venv/bin/airflow db migrate
           .venv/bin/airflow dags test duckdb_worker
 
-      - name: Read CSV and write Parquet using a local S3 server
+      - name: Exercise S3, cloud credential setup and lakehouse snapshots
         if: matrix.airflow == '3.*'
         run: |
-          uv pip install --group storage
+          uv pip install --group storage -r integration/lake-requirements.txt
           .venv/bin/pytest -q integration
 
   image:
