@@ -71,6 +71,13 @@ connection when reading Extra. The underlying error mentioned
 and passed locally with 50.0.2. The current Airflow 3.x job and the published
 provider retain their normal dependency ranges.
 
+On Airflow 3.2.2, a task can fail before running SQL even when all unit tests
+pass. We reproduced a Pydantic discriminator error with FastAPI 0.170.8 and
+a missing `svcs_registry` with svcs 26.2.0. The 3.2 CI job uses
+`fastapi==0.136.1` and `svcs==25.1.0` from the
+[Airflow 3.2.2 constraints](https://github.com/apache/airflow/blob/constraints-3.2.2/constraints-3.12.txt).
+Use the constraints matching your Airflow and Python versions.
+
 ## MotherDuck
 
 Set Host to `md:warehouse` and put the token in the Airflow connection password

@@ -31,6 +31,8 @@ Install on the DAG processor and workers. For pod-only deployments, replace `'.[
 to omit the DuckDB Python package. Use `'.[local,kubernetes]'` for both, or
 `'.[local,arrow]'` for worker tasks that read Arrow batches. Build the [pod image](#build-and-test-the-pod-image)
 separately. Pin both the source revision and image tag for deployments.
+For Airflow 3.0 API servers, install the `ui` extra to enable the
+[DuckDB connection form](docs/operations.md#connections-and-concurrent-writers).
 
 ## Quick start
 
@@ -227,8 +229,8 @@ arguments, so keep credentials and sensitive literals out of queries and databas
 
 ## Development
 
-Run the test suite without a Kubernetes cluster. CI installs the wheel and exercises both Airflow 3.0
-and the latest Airflow 3.x release.
+Run the test suite without a Kubernetes cluster. CI installs the wheel, tests the
+source archive and runs the example DAGs against a real Airflow metadata database.
 
 ```bash
 uv run pytest
@@ -237,7 +239,10 @@ uv run ruff format --check .
 uv build
 ```
 
-CI pairs Airflow 3.0 with DuckDB 1.5 and current Airflow 3.x with DuckDB 2.x.
+CI pairs Airflow 3.0 and 3.1 with DuckDB 1.5, and Airflow 3.2, 3.3 and the
+latest 3.x with DuckDB 2.x. See the [dependency notes](docs/operations.md#verify-a-shared-database-connection)
+when running the DAGs on older Airflow versions.
+
 To test the pod's S3 path locally, run `uv run --group storage pytest -q integration/test_s3_roundtrip.py`.
 The test starts a temporary server on loopback, reads CSV, exports Parquet, and checks XCom
 using the DuckDB CLI and packaged AWS extensions. It needs no cluster or AWS account.
