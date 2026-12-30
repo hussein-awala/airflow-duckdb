@@ -2,17 +2,17 @@
 This is an example of how to use the DuckDBPodOperator to extract data from a parquet table
 and use the result to create new tasks dynamically.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from airflow import DAG
-from airflow.models.baseoperator import BaseOperator
+from airflow.sdk import DAG, BaseOperator
 from airflow_duckdb.operators.duckdb import DuckDBPodOperator, S3FSConfig
 
 if TYPE_CHECKING:
-    from airflow.utils.context import Context
+    from airflow.sdk import Context
 
 
 class FlightProcessor(BaseOperator):

@@ -156,3 +156,7 @@ cython_debug/
 # PyCharm
 .idea/
 
+
+.DS_Store
+.ruff_cache/
+uv.lock

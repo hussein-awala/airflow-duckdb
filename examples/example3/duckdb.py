@@ -4,12 +4,13 @@ This is an example of how to configure the resources for the DuckDBPodOperator t
 In this example, we use the same query as in the previous example, but we set the resources
 for the task to request 2 CPU and 8Gi of memory.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
 
 import kubernetes.client as k8s
-from airflow import DAG
+from airflow.sdk import DAG
 from airflow_duckdb.operators.duckdb import DuckDBPodOperator, S3FSConfig
 
 with DAG(
