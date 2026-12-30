@@ -17,6 +17,10 @@ DEFAULT_IMAGE = "duckdb/duckdb:2.0.1@sha256:bea79f93bb3af272364f74739bf14348d12c
 class DuckDBPodOperator(SQLTemplateMixin, KubernetesPodOperator):
     """Runs a task using a KubernetesPodOperator with the DuckDB image."""
 
+    query: str
+    secrets: list
+    callbacks: list
+
     template_fields = (
         *KubernetesPodOperator.template_fields,
         "query",
