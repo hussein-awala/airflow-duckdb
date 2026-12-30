@@ -81,3 +81,57 @@ def test_persistent_database_and_limited_xcom(tmp_path, monkeypatch):
         assert conn.execute("SELECT current_setting('threads')").fetchone() == (2,)
         assert "O'Brien" in conn.execute("SELECT current_setting('temp_directory')").fetchone()[0]
     assert json.loads(target.read_text()) == [{"range": 0}, {"range": 1}]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT $$a  \nb; -- keep me$$ AS value",
+        "SELECT $msg$a; /* not a comment */  \nb$msg$ AS value; -- end",
+        "SELECT /* outer /* inner */ ; */ 42 AS value;",
+        "WITH t AS (SELECT 123 AS value) FROM t; /* trailing */ ;",
+        "WITH t AS (SELECT 1) VALUES (42)",
+        "SELECT 'O''Brien; --' AS \"quoted;name\" -- no semicolon",
+        r"SELECT E'hello\';still here' AS value",
+        "SELECT '🍋;''a' AS fruit; /* outer /* nested */ ; */",
+    ],
+)
+def test_xcom_preserves_duckdb_values(tmp_path, monkeypatch, query):
+    target = tmp_path / "output.json"
+    monkeypatch.setattr(sql, "XCOM_PATH", str(target))
+    with duckdb.connect() as conn:
+        result = conn.execute(query)
+        expected = [
+            dict(zip([c[0] for c in result.description], row, strict=True)) for row in result.fetchall()
+        ]
+        conn.execute(sql.prepare_query(query, push=True))
+    assert json.loads(target.read_text()) == expected
+
+
+def test_keeps_setup_and_only_rewrites_final_statement():
+    prefix = "CREATE TABLE t AS SELECT $$a  \nb;$$ AS message;\n-- final result\n"
+    assert sql.prepare_query(prefix + "SELECT * FROM t;", push=True).startswith(prefix + "COPY (SELECT")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "WITH c AS (SELECT 1) DELETE FROM t",
+        "WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c",
+        "SELECT /* unfinished",
+        "SELECT 'unterminated",
+        "SELECT $q$unfinished",
+    ],
+)
+def test_rejects_invalid_export(query):
+    with pytest.raises(ValueError):
+        sql.prepare_query(query, push=True)
+
+
+def test_pod_arguments_escape_kubernetes_dollar_expansion():
+    query = "SELECT $$a; $(LABEL)$$ AS value"
+    task = DuckDBPodOperator(task_id="test", query=query, database="/tmp/$(LABEL).duckdb")
+    with patch.object(KubernetesPodOperator, "execute"):
+        task.execute(context={})
+    assert task.arguments == ["/tmp/$$(LABEL).duckdb", "-s", "SELECT $$$$a; $$(LABEL)$$$$ AS value"]
+    assert task.query == query
