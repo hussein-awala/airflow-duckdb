@@ -1,22 +1,12 @@
--- Create a view from a CSV file
-CREATE VIEW public_chauffeurs AS(
-    SELECT *
-    FROM READ_CSV('s3://duckdb/public_chauffeurs.csv', AUTO_DETECT=TRUE)
-);
--- Get the licenses expired in the last month, and write them to a new portioned parquet file
-COPY (
-    SELECT
-        EXPIRES[4:] AS EXPIRATION_YEAR,
-        EXPIRES[:2] AS EXPIRATION_MONTH,
-        *
-    FROM public_chauffeurs
-    WHERE EXPIRES = '{{ logical_date.strftime("%m/%Y") }}'
-)
-TO 's3://duckdb/expired_licenses'
-(FORMAT PARQUET, PARTITION_BY (EXPIRATION_YEAR, EXPIRATION_MONTH), OVERWRITE_OR_IGNORE);
+-- Use the preceding calendar month for both cron triggers and data interval schedules.
+{% set month = (data_interval_end | default(none) or dag_run.run_after).subtract(months=1) %}
+CREATE TEMP TABLE expired AS
+SELECT *
+FROM read_csv('s3://duckdb/public_chauffeurs.csv', all_varchar = true)
+WHERE Expires = '{{ month.strftime("%m/%Y") }}';
 
--- Get the count of licenses expired in the last month to return it as an XCom
-SELECT COUNT(*) AS expired_licenses_count
-FROM READ_PARQUET('s3://duckdb/expired_licenses/*/*/*.parquet')
-WHERE EXPIRATION_YEAR = '{{ logical_date.strftime("%Y") }}'
-    AND EXPIRATION_MONTH = '{{ logical_date.strftime("%m") }}';
+-- One deterministic object per month makes retries safe, even for an empty result.
+COPY expired TO 's3://duckdb/expired_licenses/year={{ month.strftime("%Y") }}/month={{ month.strftime("%m") }}/data.parquet'
+(FORMAT PARQUET);
+
+SELECT count(*) AS expired_licenses_count FROM expired;

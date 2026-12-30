@@ -37,6 +37,16 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/ruff format --check .
       - run: .venv/bin/pytest -q
+      - name: Run the worker DAG with Airflow
+        if: matrix.airflow == '3.*'
+        env:
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/examples
+          AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
+          AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED: 'False'
+        run: |
+          .venv/bin/airflow db migrate
+          .venv/bin/airflow dags test duckdb_worker
 
   image:
     runs-on: ubuntu-latest
