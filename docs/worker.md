@@ -75,3 +75,26 @@ Each poke closes its connection. Use a shared filesystem visible to all workers.
 For partitioned input, set `file_pattern="/data/2026-01-01/part-*.parquet"` and
 `min_files=8` to wait for eight or more matching paths. The default is one.
 Publish completed files by renaming them into place so partial files do not count.
+
+For a table created before loading finishes, use a minimum row count. The check
+counts up to that many rows, including rows with NULL values.
+
+```python
+from airflow_duckdb.sensors.duckdb import DuckDBSensor
+
+ready = DuckDBSensor(
+    task_id="wait_for_orders",
+    duckdb_conn_id="warehouse",
+    table="orders",
+    min_rows=100,
+    wait_on_lock=True,
+    mode="reschedule",
+    poke_interval=60,
+    timeout=1800,
+)
+```
+
+By default a conflicting database lock fails the poke after any configured
+`lock_timeout`. With `wait_on_lock=True`, a conflicting lock at connection time
+causes another poke until the sensor times out. Other I/O errors still fail.
+Prefer a short lock timeout in reschedule mode to release the worker promptly.

@@ -21,6 +21,8 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         schema: str = "main",
         file_pattern: str | None = None,
         min_files: int = 1,
+        min_rows: int = 0,
+        wait_on_lock: bool = False,
         parameters=None,
         database: str | None = None,
         duckdb_conn_id: str | None = None,
@@ -37,6 +39,14 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             raise ValueError("min_files must be a positive integer")
         if min_files != 1 and file_pattern is None:
             raise ValueError("min_files requires file_pattern")
+        if type(min_rows) is not int or min_rows < 0:
+            raise ValueError("min_rows must be a nonnegative integer")
+        if min_rows and table is None:
+            raise ValueError("min_rows requires table")
+        if type(wait_on_lock) is not bool:
+            raise ValueError("wait_on_lock must be a boolean")
+        self.min_rows = min_rows
+        self.wait_on_lock = wait_on_lock
         self.min_files = min_files
         self.query = query
         self.table = table
@@ -72,11 +82,25 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         try:
             conn = hook.get_conn()
         except driver().IOException as exc:
-            # Only a missing read-only database is a wait condition. Failures
-            # while reading query inputs or opening corrupt files must surface.
-            if "in read-only mode: database does not exist" in str(exc):
+            # Scope waits to connection acquisition. A missing query input or
+            # an unsupported locking filesystem should still fail immediately.
+            message = str(exc).lower()
+            if "in read-only mode: database does not exist" in message:
+                return False
+            if (
+                self.wait_on_lock
+                and "could not set lock on file" in message
+                and "conflicting lock" in message
+            ):
                 return False
             raise
         with conn:
             row = conn.execute(sql, parameters).fetchone()
+            if self.table is not None and self.min_rows and row and row[0]:
+                # Bound parameters cannot stand in for identifiers.
+                # Quote each identifier independently, including embedded dots.
+                target = ".".join('"' + name.replace('"', '""') + '"' for name in (self.schema, self.table))
+                row = conn.execute(
+                    f"SELECT count(*) >= ? FROM (FROM {target} LIMIT ?)", [self.min_rows, self.min_rows]
+                ).fetchone()
             return bool(row and row[0])
