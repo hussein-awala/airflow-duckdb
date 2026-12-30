@@ -7,19 +7,20 @@ We set `do_xcom_push` to `True` to push the result of the query to XCom.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from airflow.sdk import DAG
 from airflow_duckdb.operators.duckdb import DuckDBPodOperator, S3FSConfig
 
 with DAG(
     "duckdb_example1",
-    start_date=datetime(2024, 2, 1),
+    start_date=datetime(2024, 2, 1, tzinfo=UTC),
     schedule=None,
     catchup=False,
 ) as dag:
     DuckDBPodOperator(
         task_id="duckdb_task",
+        image="{{ var.value.duckdb_image }}",
         query="flights.sql",
         do_xcom_push=True,
         s3_fs_config=S3FSConfig(

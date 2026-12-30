@@ -1,29 +1,52 @@
 # Airflow DuckDB
 
-[DuckDB](https://duckdb.org/) is an in-memory analytical database to run analytical queries on large data sets.
+[![CI](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml/badge.svg)](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml)
 
-[Apache Airflow](https://airflow.apache.org/) is an open-source platform for developing, scheduling, and monitoring
-batch-oriented workflows.
+Run [DuckDB](https://duckdb.org/) SQL from [Apache Airflow](https://airflow.apache.org/).
+Both operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 
-Apache Airflow is not an ETL tool, but more of a workflow scheduler that can be used to schedule and monitor ETL jobs.
-Airflow users create DAGs to schedule Spark, Hive, Athena, Trino, BigQuery, and other ETL jobs to process their data.
+| Operator | Where SQL runs | Choose it for |
+| --- | --- | --- |
+| [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
+| [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
 
-By using DuckDB with Airflow, the users can run analytical queries on local or remote large data sets and store the
-results without the need to use these ETL tools.
+## Install
 
-To use DuckDB with Airflow, the users can use the PythonOperator with the DuckDB Python library, the BashOperator with
-the DuckDB CLI, or one of the available Airflow operators that support DuckDB (e.g.
-[airflow-provider-duckdb](https://github.com/astronomer/airflow-provider-duckdb) developed by Astronomer). All of these
-operators will be running in the worker pod and limited by its resources, for that reason, some users use the
-Kubernetes Executor to run the tasks in a dedicated Kubernetes pod to request more resources when needed.
+The main branch targets Python 3.11+, Apache Airflow 3.x and the CNCF Kubernetes provider
+10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased
+code, run these commands from a checkout in an existing Airflow environment.
 
-Setting up Kubernetes Executor could be a bit challenging for some users, especially maintaining the workers docker
-image. This project provides an alternative solution to run DuckDB with Airflow using the KubernetesPodOperator.
+```bash
+AIRFLOW_VERSION="$(python -c 'from importlib.metadata import version; print(version("apache-airflow"))')"
+python -m pip install "apache-airflow==${AIRFLOW_VERSION}" '.[local]'
+```
+
+Install on the DAG processor and workers. For pod-only deployments, replace `'.[local]'` with `.`
+to omit the DuckDB Python package. Build the [pod image](#build-and-test-the-pod-image)
+separately. Pin both the source revision and image tag for deployments.
+
+## Quick start
+
+Run the [worker DAG](examples/local/worker.py) from a checkout with uv. The temporary Airflow
+home keeps the example metadata database separate from an existing installation.
+
+```bash
+(
+  export AIRFLOW_HOME="$(mktemp -d)"
+  export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///$AIRFLOW_HOME/airflow.db"
+  export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples"
+  export AIRFLOW__CORE__LOAD_EXAMPLES=False
+  export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
+  uv run --extra local airflow db migrate
+  uv run --extra local airflow dags test duckdb_worker
+)
+```
+
+The `summary` task returns one row with the run ID and a total of 45. It needs no external data.
 
 ## Run on an Airflow worker
 
-Use `DuckDBOperator` for in-process execution without a Kubernetes cluster. Install the `local` extra
-on the worker. From a checkout, run `pip install "apache-airflow==${AIRFLOW_VERSION}" ".[local]"`.
+Use `DuckDBOperator` for in-process execution without a Kubernetes cluster.
 The native library is imported only during execution. Each task opens and closes its own connection.
 The default database is in memory. Use a persistent path on shared storage for cross-worker access
 and serialize writers.
@@ -33,8 +56,8 @@ from airflow_duckdb.operators.local import DuckDBOperator
 
 report = DuckDBOperator(
     task_id="daily_report",
-    query="SELECT $day AS report_day, count(*) AS records FROM range(100)",
-    parameters={"day": "{{ ds }}"},
+    query="SELECT $run AS run_id, count(*) AS records FROM range(100)",
+    parameters={"run": "{{ run_id }}"},
     config={"threads": 2},
     do_xcom_push=True,
 )
@@ -48,53 +71,39 @@ raise an error to avoid silently returning partial data. Use LIMIT or export lar
 
 ## Run in a Kubernetes pod
 
-The developed operator is completely based on the KubernetesPodOperator, so it needs cncf-kubernetes provider to be
-installed in the Airflow environment (preferably the latest version to profit from all the features).
-
-### Install the package
-
-The main branch targets Python 3.11+, Apache Airflow 3.x and the CNCF Kubernetes provider
-10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased code,
-set `AIRFLOW_VERSION` to your installed Airflow version, then run
-
-```bash
-pip install "apache-airflow==${AIRFLOW_VERSION}" "airflow-duckdb @ git+https://github.com/hussein-awala/airflow-duckdb.git@main"
-```
-
-### Use the operator
-
-The operators supports all the parameters of the KubernetesPodOperator, and it has some additional parameters to
-simplify the usage of DuckDB.
-
-Here is an example of how to use the operator:
+Configure the Airflow Kubernetes connection and give the worker permission to launch pods.
+The operator forwards KubernetesPodOperator options such as `namespace`, `container_resources`,
+`volumes` and `deferrable`. It supplies the CLI arguments itself. Set the Airflow Variable
+`duckdb_image` to an image accessible from your cluster.
 
 ```python
-with DAG("duckdb_dag", ...) as dag:
+from airflow.sdk import DAG
+from airflow_duckdb.operators.duckdb import DuckDBPodOperator
+
+with DAG("duckdb_report", schedule=None, catchup=False):
     DuckDBPodOperator(
-        task_id="duckdb_task",
-        query="SELECT MAX(col1) AS maximum FROM READ_PARQUET('s3://my_bucket/data.parquet');",
+        task_id="summary",
+        image="{{ var.value.duckdb_image }}",
+        query="SELECT count(*) AS row_count FROM range(100)",
         do_xcom_push=True,
-        s3_fs_config=S3FSConfig(
-            access_key_id="{{ conn.duckdb_s3.login }}",
-            secret_access_key="{{ conn.duckdb_s3.password }}",
-        ),
-        container_resources=k8s.V1ResourceRequirements(
-            requests={"cpu": "1", "memory": "8Gi"},
-            limits={"cpu": "1", "memory": "8Gi"},
-        ),
     )
 ```
 
-## Features
+### Example DAGs
 
-The current version of the operator supports the following features:
-- Running one or more DuckDB queries in a Kubernetes pod
-- Configuring the pod resources (requests and limits) to run the queries
-- Configuring the S3 credentials securely with a Kubernetes secret to read and write data from/to S3
-(AWS S3, MinIO or GCS with S3 compatibility)
-- Using Jinja templating to configure the query
-- Loading the queries from a file
-- Pushing the query result to XCom
+The four pod DAGs use a MinIO endpoint. Adjust the endpoint in each DAG to match your cluster,
+set the `duckdb_s3` Airflow connection login and password, and put the input files in a private
+`duckdb` bucket. Keep each SQL file next to its DAG. The tests use local files in place of S3.
+
+| Example | Input | Result |
+| --- | --- | --- |
+| [Read Parquet](examples/example1) | `flights.parquet` | Five rows in XCom |
+| [Monthly export](examples/example2) | `public_chauffeurs.csv` | One file per month and a count in XCom |
+| [Resource limits](examples/example3) | Same CSV | Same export with explicit CPU and memory settings |
+| [Dynamic mapping](examples/example4) | Same Parquet | A downstream task per flight using recorded air time |
+
+Examples 2 and 3 write the same output path. Enable only one for a given bucket.
+The monthly query overwrites that month's Parquet object on a retry.
 
 The project also provides a Docker image with DuckDB CLI and some extensions to use it with Airflow.
 
