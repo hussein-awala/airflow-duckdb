@@ -6,7 +6,7 @@ on:
       duckdb_version:
         description: 'The version of DuckDB to be used in the image'
         required: false
-        default: '0.9.2'
+        default: '2.0.1'
       image_version:
         description: 'The version of the image to be released'
         required: true
@@ -20,14 +20,14 @@ jobs:
       packages: write
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: |
-            ghcr.io/${{ github.actor }}/airflow-duckdb
+            ghcr.io/${{ github.repository }}
           tags: |
             type=sha
             type=raw,value=${{ github.event.inputs.image_version }}
@@ -47,7 +47,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: ./docker
           push: true

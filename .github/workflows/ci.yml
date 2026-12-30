@@ -37,3 +37,10 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/ruff format --check .
       - run: .venv/bin/pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t airflow-duckdb:test docker
+      - run: bash docker/test.sh airflow-duckdb:test

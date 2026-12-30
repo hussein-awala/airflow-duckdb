@@ -1,23 +1,17 @@
-FROM debian:stable-slim
+FROM python:3.13-slim
 
-ARG DUCKDB_VERSION=0.9.2
+ARG DUCKDB_VERSION=2.0.1
 
-# Install DuckDB
-RUN apt-get update \
-    && apt-get install -y wget unzip \
-    && ARCH=$([ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ] && echo "aarch64" || echo "amd64") \
-    && wget https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb_cli-linux-${ARCH}.zip \
-    && unzip duckdb_cli-linux-${ARCH}.zip -d /usr/local/bin \
-    && chmod +x /usr/local/bin/duckdb \
-    && rm duckdb_cli-linux-${ARCH}.zip
+# The CLI looks up matching, packaged extensions without network access at runtime.
+RUN pip install --no-cache-dir --only-binary=:all: \
+        "duckdb-cli[aws,azure,httpfs,iceberg]==${DUCKDB_VERSION}" \
+    && mkdir -p /airflow/xcom /workspace/.duckdb \
+    && ln -s /usr/local/lib/python3.13/site-packages/.duckdb_extensions /workspace/.duckdb/extensions \
+    && chown -R 10001:10001 /airflow /workspace
 
-# Install DuckDB extensions
-RUN duckdb -s "INSTALL arrow" \
-    && duckdb -s "INSTALL aws" \
-    && duckdb -s "INSTALL azure" \
-    && duckdb -s "INSTALL https" \
-    && duckdb -s "INSTALL iceberg"
+ENV HOME=/workspace
+WORKDIR /workspace
+USER 10001:10001
+RUN duckdb -bail -s "LOAD httpfs; LOAD aws; LOAD azure; LOAD avro; LOAD iceberg;"
 
-ADD scripts/entrypoint.sh /entrypoint.sh
-
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["duckdb", "-bail"]
