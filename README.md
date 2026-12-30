@@ -46,6 +46,11 @@ home keeps the example metadata database separate from an existing installation.
 )
 ```
 
+When using an existing Airflow 3.0.6 environment, follow the
+[Airflow constraints](https://github.com/apache/airflow/tree/constraints-3.0.6) for the API dependencies.
+For standalone Asset tests on Airflow 3.0, run `airflow dags reserialize` in the isolated
+example environment after migration and before `airflow dags test duckdb_quality`.
+
 The `summary` task returns one row with the run ID and a total of 45. It needs no external data.
 
 ## Airflow Connections
