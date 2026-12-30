@@ -18,7 +18,26 @@ _FORMATS = {
     ".parquet": "FORMAT PARQUET",
     ".csv": "FORMAT CSV, HEADER true",
     ".json": "FORMAT JSON, ARRAY true",
+    ".jsonl": "FORMAT JSON, ARRAY false",
+    ".ndjson": "FORMAT JSON, ARRAY false",
 }
+
+
+def _copy_options(path: Path, parquet_compression: str | None) -> str:
+    gzip = path.suffix.lower() == ".gz"
+    ext = path.with_suffix("").suffix.lower() if gzip else path.suffix.lower()
+    if ext not in _FORMATS or (gzip and ext == ".parquet"):
+        raise ValueError(
+            "destination must be Parquet, CSV, JSON or JSON Lines. Only text formats support .gz"
+        )
+    options = _FORMATS[ext]
+    if parquet_compression is not None:
+        if ext != ".parquet" or parquet_compression not in ("snappy", "zstd", "gzip", "uncompressed"):
+            raise ValueError("parquet_compression requires .parquet and snappy, zstd, gzip or uncompressed")
+        options += f", COMPRESSION {parquet_compression}"
+    if gzip:
+        options += ", COMPRESSION gzip"
+    return options
 
 
 class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
@@ -34,6 +53,9 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         destination: str,
         overwrite: bool = False,
         min_rows: int = 0,
+        max_rows: int | None = None,
+        max_bytes: int | None = None,
+        parquet_compression: str | None = None,
         database: str | None = None,
         duckdb_conn_id: str | None = None,
         read_only: bool = False,
@@ -48,6 +70,9 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         self.destination = destination
         self.overwrite = overwrite
         self.min_rows = min_rows
+        self.max_rows = max_rows
+        self.max_bytes = max_bytes
+        self.parquet_compression = parquet_compression
         self.database = database
         self.duckdb_conn_id = duckdb_conn_id
         self.read_only = read_only
@@ -64,13 +89,15 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         if not isinstance(self.destination, str) or "://" in self.destination:
             raise ValueError("destination must be a local filesystem path")
         path = Path(self.destination).absolute()
-        options = _FORMATS.get(path.suffix.lower())
-        if options is None:
-            raise ValueError("destination must end in .parquet, .csv or .json")
+        options = _copy_options(path, self.parquet_compression)
         if type(self.overwrite) is not bool:
             raise ValueError("overwrite must be a boolean")
         if type(self.min_rows) is not int or self.min_rows < 0:
             raise ValueError("min_rows must be a nonnegative integer")
+        if self.max_rows is not None and (type(self.max_rows) is not int or self.max_rows < self.min_rows):
+            raise ValueError("max_rows must be an integer at least as large as min_rows")
+        if self.max_bytes is not None and (type(self.max_bytes) is not int or self.max_bytes < 1):
+            raise ValueError("max_bytes must be a positive integer")
         if not self.overwrite and path.exists():
             raise FileExistsError(path)
         if not isinstance(self.query, str) or not self.query.strip():
@@ -103,7 +130,12 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
                     self._connection = None
             if count < self.min_rows:
                 raise AirflowException(f"Export produced {count} rows, expected at least {self.min_rows}")
-            metadata = {"path": str(path), "rows": count, "bytes": staged.stat().st_size}
+            if self.max_rows is not None and count > self.max_rows:
+                raise AirflowException(f"Export produced {count} rows, expected at most {self.max_rows}")
+            size = staged.stat().st_size
+            if self.max_bytes is not None and size > self.max_bytes:
+                raise AirflowException(f"Export produced {size} bytes, expected at most {self.max_bytes}")
+            metadata = {"path": str(path), "rows": count, "bytes": size}
             if self.overwrite:
                 os.replace(staged, path)
             else:
