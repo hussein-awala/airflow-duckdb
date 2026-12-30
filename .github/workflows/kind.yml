@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      KUBECONFIG: ${{ runner.temp }}/duckdb-kind.yaml
       AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
     steps:
       - uses: actions/checkout@v6
@@ -30,5 +29,9 @@ jobs:
       - run: |
           docker build -t airflow-duckdb:codex-test docker
           kind load docker-image airflow-duckdb:codex-test --name duckdb-test
+      - name: Run pod lifecycle tests
+        env:
+          KUBECONFIG: ${{ runner.temp }}/duckdb-kind.yaml
+        run: |
           kind export kubeconfig --name duckdb-test --kubeconfig "$KUBECONFIG"
-      - run: uv run pytest -q cluster_tests
+          uv run pytest -q cluster_tests
