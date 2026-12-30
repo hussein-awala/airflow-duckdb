@@ -57,7 +57,8 @@ class DuckDBHook(BaseHook):
         self.config = config or {}
         self.lock_timeout = lock_timeout
 
-    def get_conn(self):
+    def get_conn(self, *, probe: bool = False):
+        """Open a fresh connection. Probes must never create a missing database file."""
         duckdb = driver()
         if not math.isfinite(self.lock_timeout) or self.lock_timeout < 0:
             raise ValueError("lock_timeout must be finite and nonnegative")
@@ -77,11 +78,16 @@ class DuckDBHook(BaseHook):
                 raise ValueError("Set the DuckDB connection host or extra.database")
             password = connection.password
         database = os.fspath(database or ":memory:")
-        # Table sensors use automatic mode to avoid creating files while waiting.
+        # A file probe and an automatic table sensor both need a non-creating open.
         read_only = self.read_only
-        if read_only is None:
-            read_only = not database.startswith((":memory:", "md:"))
+        file_backed = not database.startswith((":memory:", "md:"))
+        if read_only is None or (probe and file_backed):
+            read_only = file_backed
         config = {**config, **self.config}
+        if read_only:
+            # DuckDB applies config after the read_only argument. A conflicting
+            # setting in the Airflow connection must not reopen a writer.
+            config = {key: value for key, value in config.items() if key.lower() != "access_mode"}
         if database.startswith("md:"):
             if "?" in database or "motherduck_token" in config:
                 raise ValueError("Use the Airflow connection password for MotherDuck authentication")
@@ -196,8 +202,9 @@ class DuckDBHook(BaseHook):
     def test_connection(self) -> tuple[bool, str]:
         """Run the Airflow connection check without exposing driver exception details."""
         try:
-            if self.get_first("SELECT 1") == (1,):
-                return True, "DuckDB responded to SELECT 1"
+            with self.get_conn(probe=True) as conn:
+                if conn.execute("SELECT 1").fetchone() == (1,):
+                    return True, "DuckDB responded to SELECT 1"
         except Exception:
             pass
         return False, "DuckDB connection check failed. Verify the database, driver and credentials."

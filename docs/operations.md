@@ -12,7 +12,13 @@ export AIRFLOW_CONN_WAREHOUSE='{"conn_type":"duckdb","host":"/data/warehouse.duc
 
 Pass `duckdb_conn_id="warehouse"` to the operator, sensor or hook. An explicit task
 database takes precedence over Extra's `database` and the Host field. Task config
-keys override matching connection config keys.
+keys override matching connection config keys. A read-only task always takes
+precedence over an `access_mode` setting in either configuration.
+
+`DuckDBHook("warehouse").test_connection()` opens an existing database file
+read-only and executes `SELECT 1`. A missing file fails the test without
+creating a database. This checks readability. Use a normal writer task to
+initialize a new file. An in-memory test stays in memory.
 
 Put writers in a single-slot Airflow pool. File locks may still conflict with readers.
 Set `lock_timeout=5` to retry lock acquisition for up to five seconds. The hook
