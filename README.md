@@ -75,7 +75,9 @@ A positive timeout retries only database file lock acquisition for that many sec
 It never replays SQL. Use a single-slot Airflow pool for writers on shared storage.
 Both operators default to a 48 KiB XCom payload budget. The worker counts UTF-8 JSON bytes
 before committing (custom serializers may add overhead). The pod checks the exported file.
-Use `max_xcom_bytes=None` to disable the budget.
+The worker includes Airflow type metadata in its estimate. Use `max_xcom_bytes=None` to
+disable the budget and native serialization check. For exact decimals, UUIDs and binary
+values, see [portable JSON results](docs/operations.md#choose-a-worker-result-format).
 
 ## TaskFlow, checks and sensors
 
