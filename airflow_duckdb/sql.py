@@ -87,7 +87,9 @@ def _last_statement(query: str) -> tuple[int, int, str]:
     return start, end, command
 
 
-def prepare_query(query: str, *, push: bool, xcom_limit: int | None = None) -> str:
+def prepare_query(
+    query: str, *, push: bool, xcom_limit: int | None = None, max_xcom_bytes: int | None = None
+) -> str:
     """Keep setup statements and export only the last result set to the sidecar."""
     if not isinstance(query, str):
         raise ValueError("query must render to a SQL string")
@@ -104,7 +106,20 @@ def prepare_query(query: str, *, push: bool, xcom_limit: int | None = None) -> s
         if type(xcom_limit) is not int or xcom_limit < 1:
             raise ValueError("xcom_limit must be a positive integer")
         result = f"SELECT * FROM ({result}) LIMIT {xcom_limit}"
-    return f"{query[:start]}COPY ({result}) TO {literal(XCOM_PATH)} (FORMAT JSON, ARRAY true);"
+    target = XCOM_PATH if max_xcom_bytes is None else XCOM_PATH + ".pending"
+    script = f"{query[:start]}COPY ({result}) TO {literal(target)} (FORMAT JSON, ARRAY true);"
+    if max_xcom_bytes is None:
+        return script
+    if type(max_xcom_bytes) is not int or max_xcom_bytes < 1:
+        raise ValueError("max_xcom_bytes must be a positive integer or None")
+    # Check metadata before loading the payload. The sidecar only sees the final
+    # path after the check passes. The original query runs exactly once.
+    source = f"read_blob({literal(target)})"
+    return (
+        f"{script}\nSELECT CASE WHEN size > {max_xcom_bytes} "
+        f"THEN error('Result exceeds max_xcom_bytes') END FROM {source};\n"
+        f"COPY (SELECT content FROM {source}) TO {literal(XCOM_PATH)} (FORMAT BLOB);"
+    )
 
 
 def cli_arguments(

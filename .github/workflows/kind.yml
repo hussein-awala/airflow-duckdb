@@ -1,0 +1,37 @@
+name: Kubernetes
+
+on:
+  pull_request:
+    paths: ['docker/**', 'airflow_duckdb/**', 'cluster_tests/**', '.github/workflows/kind.yml', 'pyproject.toml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: duckdb-test
+          wait: 120s
+      - run: |
+          docker build -t airflow-duckdb:codex-test docker
+          kind load docker-image airflow-duckdb:codex-test --name duckdb-test
+      - name: Run pod lifecycle tests
+        env:
+          KUBECONFIG: ${{ runner.temp }}/duckdb-kind.yaml
+        run: |
+          kind export kubeconfig --name duckdb-test --kubeconfig "$KUBECONFIG"
+          uv run pytest -q cluster_tests

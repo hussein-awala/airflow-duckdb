@@ -135,3 +135,22 @@ def test_pod_arguments_escape_kubernetes_dollar_expansion():
         task.execute(context={})
     assert task.arguments == ["/tmp/$$(LABEL).duckdb", "-s", "SELECT $$$$a; $$(LABEL)$$$$ AS value"]
     assert task.query == query
+
+
+def test_xcom_cap_counts_utf8_bytes_before_sidecar(tmp_path, monkeypatch):
+    target = tmp_path / "return.json"
+    monkeypatch.setattr(sql, "XCOM_PATH", str(target))
+    with duckdb.connect() as conn:
+        with pytest.raises(duckdb.Error, match="exceeds max_xcom_bytes"):
+            conn.execute(
+                sql.prepare_query("SELECT repeat('🍋', 100) AS fruit", push=True, max_xcom_bytes=300)
+            )
+        assert not target.exists()
+        conn.execute(sql.prepare_query("SELECT 1 AS n", push=True, max_xcom_bytes=100))
+    assert json.loads(target.read_text()) == [{"n": 1}]
+
+
+@pytest.mark.parametrize("limit", [True, -1, 0, "1024"])
+def test_invalid_byte_limit(limit):
+    with pytest.raises(ValueError, match="max_xcom_bytes"):
+        sql.prepare_query("SELECT 42", push=True, max_xcom_bytes=limit)
