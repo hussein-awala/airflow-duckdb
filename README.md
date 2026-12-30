@@ -27,10 +27,12 @@ installed in the Airflow environment (preferably the latest version to profit fr
 
 ### Install the package
 
-To use the operator, you need to install the package in your Airflow environment. You can install the package using pip:
+The main branch targets Python 3.11+, Apache Airflow 3.x and the CNCF Kubernetes provider
+10.25 through 12.x. Airflow 2 users should stay on their existing release. To try the unreleased code,
+set `AIRFLOW_VERSION` to your installed Airflow version, then run
 
 ```bash
-pip install airflow-duckdb
+pip install "apache-airflow==${AIRFLOW_VERSION}" "airflow-duckdb @ git+https://github.com/hussein-awala/airflow-duckdb.git@main"
 ```
 
 ### Use the operator
@@ -44,7 +46,7 @@ Here is an example of how to use the operator:
 with DAG("duckdb_dag", ...) as dag:
     DuckDBPodOperator(
         task_id="duckdb_task",
-        query="SELECT MAX(col1) AS  FROM READ_PARQUET('s3://my_bucket/data.parquet');",
+        query="SELECT MAX(col1) AS maximum FROM READ_PARQUET('s3://my_bucket/data.parquet');",
         do_xcom_push=True,
         s3_fs_config=S3FSConfig(
             access_key_id="{{ conn.duckdb_s3.login }}",
@@ -69,3 +71,15 @@ The current version of the operator supports the following features:
 - Pushing the query result to XCom
 
 The project also provides a Docker image with DuckDB CLI and some extensions to use it with Airflow.
+
+## Development
+
+Run the test suite without a Kubernetes cluster. CI installs the wheel and exercises both Airflow 3.0
+and the latest Airflow 3.x release.
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv build
+```
