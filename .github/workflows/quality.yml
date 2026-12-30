@@ -1,0 +1,42 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: |
+          uv venv --python 3.13
+          uv pip install --group dev -e . -r requirements-quality.txt
+      - run: .venv/bin/mypy airflow_duckdb benchmarks
+      - name: Measure line and branch coverage
+        run: |
+          .venv/bin/python -m pytest -q --cov=airflow_duckdb --cov-branch \
+            --cov-report=term-missing --cov-report=xml --cov-fail-under=85
+          .venv/bin/coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare worker and direct DuckDB execution
+        run: |
+          .venv/bin/python benchmarks/worker.py | tee benchmark.log
+          tail -1 benchmark.log > benchmark.json
+          cat benchmark.json >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality
+          path: |
+            coverage.xml
+            benchmark.json
