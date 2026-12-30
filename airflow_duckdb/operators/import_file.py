@@ -1,0 +1,122 @@
+"""Transactional file ingestion using DuckDB's native readers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from airflow.exceptions import AirflowException
+from airflow.sdk import Asset, BaseOperator
+
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+
+_READERS = {
+    ".parquet": "read_parquet",
+    ".csv": "read_csv",
+    ".json": "read_json",
+    ".jsonl": "read_ndjson",
+    ".ndjson": "read_ndjson",
+}
+
+
+def _identifier(name: str) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("schema and table must be non-empty identifiers")
+    return '"' + name.replace('"', '""') + '"'
+
+
+class DuckDBImportOperator(BaseOperator):
+    """Load a file, file pattern or DuckDBExportOperator output into a persistent table."""
+
+    template_fields = ("source", "schema", "table", "database", "duckdb_conn_id", "config")
+    template_fields_renderers = {"config": "json"}
+
+    def __init__(
+        self,
+        *,
+        source: str | dict[str, Any],
+        table: str,
+        schema: str = "main",
+        mode: Literal["create", "replace", "append"] = "create",
+        min_rows: int = 0,
+        max_rows: int | None = None,
+        database: str | None = None,
+        duckdb_conn_id: str | None = None,
+        config: dict[str, Any] | None = None,
+        lock_timeout: float = 0,
+        do_xcom_push: bool = True,
+        **kwargs,
+    ):
+        super().__init__(do_xcom_push=do_xcom_push, **kwargs)
+        self.source = source
+        self.schema = schema
+        self.table = table
+        self.mode = mode
+        self.min_rows = min_rows
+        self.max_rows = max_rows
+        self.database = database
+        self.duckdb_conn_id = duckdb_conn_id
+        self.config = config
+        self.lock_timeout = lock_timeout
+        self._connection = None
+
+    def on_kill(self):
+        if self._connection is not None:
+            self._connection.interrupt()
+
+    def execute(self, context):
+        source: object = self.source
+        expected = None
+        if isinstance(source, dict):
+            expected = source.get("rows")
+            if type(expected) is not int or expected < 0:
+                raise ValueError("Export metadata requires a nonnegative rows count")
+            source = source.get("path")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a path, pattern or export metadata")
+        path = Path(source)
+        if path.suffix.lower() == ".gz" and path.with_suffix("").suffix.lower() != ".parquet":
+            path = path.with_suffix("")
+        reader = _READERS.get(path.suffix.lower())
+        if reader is None:
+            raise ValueError("source must end in .parquet, .csv, .json, .jsonl or .ndjson")
+        if type(self.min_rows) is not int or self.min_rows < 0:
+            raise ValueError("min_rows must be a nonnegative integer")
+        if self.max_rows is not None and (type(self.max_rows) is not int or self.max_rows < self.min_rows):
+            raise ValueError("max_rows must be an integer at least as large as min_rows")
+        if not self.database and not self.duckdb_conn_id:
+            raise ValueError("Specify a persistent database or duckdb_conn_id")
+        target = f"{_identifier(self.schema)}.{_identifier(self.table)}"
+        if self.mode not in ("create", "replace", "append"):
+            raise ValueError("mode must be create, replace or append")
+        hook = DuckDBHook(
+            self.duckdb_conn_id, database=self.database, config=self.config, lock_timeout=self.lock_timeout
+        )
+        with hook.transaction() as conn:
+            catalog, db_path, db_type = conn.execute(
+                "SELECT database_name, path, type FROM duckdb_databases() "
+                "WHERE database_name = current_database()"
+            ).fetchone()
+            if db_type == "duckdb" and not db_path:
+                raise ValueError("Import requires a persistent database")
+            target = f"{_identifier(catalog)}.{target}"
+            command = {
+                "create": f"CREATE TABLE {target} AS",
+                "replace": f"CREATE OR REPLACE TABLE {target} AS",
+                "append": f"INSERT INTO {target} BY NAME",
+            }[self.mode]
+            self._connection = conn
+            try:
+                count = conn.execute(f"{command} SELECT * FROM {reader}(?)", [source]).fetchone()[0]
+            finally:
+                self._connection = None
+            if expected is not None and count != expected:
+                raise AirflowException(f"Imported {count} rows, export reported {expected}")
+            if count < self.min_rows or (self.max_rows is not None and count > self.max_rows):
+                raise AirflowException(f"Imported {count} rows, outside the configured row limits")
+        metadata = {"schema": self.schema, "table": self.table, "rows": count}
+        for asset in self.outlets:
+            if isinstance(asset, Asset) and "outlet_events" in context:
+                event = context["outlet_events"][asset]
+                event.extra = {**(event.extra or {}), "duckdb_import": metadata}
+        return metadata if self.do_xcom_push else None

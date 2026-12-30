@@ -9,6 +9,7 @@ Operators accept inline SQL and templated `.sql` or `.sql.j2` files.
 | --- | --- | --- |
 | [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
 | [DuckDBExportOperator](docs/export.md) | Airflow worker | Atomic Parquet, CSV, JSON and JSON Lines files with optional compression |
+| [DuckDBImportOperator](docs/export.md#load-files-into-a-table) | Airflow worker | Transactional file loads into persistent tables |
 | [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
 
 See the [tutorials](docs/index.md) for TaskFlow, Assets, storage and operations. Preview
