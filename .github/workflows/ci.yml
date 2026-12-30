@@ -99,6 +99,7 @@ jobs:
           .venv/bin/airflow dags test duckdb_quality
           .venv/bin/airflow dags test duckdb_export
           .venv/bin/airflow dags test duckdb_mapped
+          .venv/bin/airflow dags test duckdb_combine_files
           .venv/bin/python - <<'PYTHON'
           import json, os, sqlite3
           with sqlite3.connect(os.path.join(os.environ["AIRFLOW_HOME"], "airflow.db")) as db:

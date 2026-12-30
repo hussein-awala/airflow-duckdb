@@ -138,3 +138,29 @@ database, then checks the file identity, size and modification time again
 before commit. A detected change fails the task. Use immutable, run-specific
 paths because these checks cannot prevent concurrent writes. Plain string
 paths still allow globs and carry no integrity metadata.
+
+## Combine partitions
+
+Pass a non-empty list of literal local paths or a sequence of export results
+such as `source=[east.output, west.output]`. Each path must be distinct and
+use the same reader. A single string still accepts a glob. With export results,
+the import checks every file and compares the total inserted count with the
+sum of the reported rows. The transaction covers the entire group.
+
+- `union_by_name=True` aligns different file schemas by name. Missing values
+  become NULL. DuckDB may use more memory to inspect every file.
+- `filename_column="source_file"` adds a column with each row's input path.
+  Choose a name absent from the source data.
+- `hive_partitioning=True` reads partition columns from directories such as
+  `region=west`. Set it to `False` to ignore them or omit it for DuckDB's
+  automatic detection.
+
+Include the extra columns in any existing destination table. File order does
+not guarantee query result order. Use an explicit ORDER BY when reading.
+
+Run the [mapped import example](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/combine_files.py)
+with `.venv/bin/airflow dags test duckdb_combine_files`. Two tasks publish
+separate Parquet files. One task consumes their metadata, then a read-only
+check verifies 20 distinct IDs, two input files and a total of 190. The
+example uses `/tmp` on a single worker. On distributed workers set the
+`output_dir` DAG parameter to a shared directory.
