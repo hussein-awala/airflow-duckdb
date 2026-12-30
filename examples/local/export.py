@@ -17,6 +17,7 @@ with DAG("duckdb_export", schedule=None, catchup=False, params={"output_dir": "/
         max_rows=10000,
         parquet_compression="zstd",
         overwrite=True,
+        checksum=True,
         outlets=[Asset("duckdb://demo/export")],
     )
 

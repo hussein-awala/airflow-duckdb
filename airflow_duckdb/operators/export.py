@@ -11,6 +11,7 @@ from airflow.exceptions import AirflowException
 from airflow.sdk import Asset, BaseOperator
 
 from airflow_duckdb.hooks.duckdb import DuckDBHook, driver
+from airflow_duckdb.operators._files import file_sha256
 from airflow_duckdb.operators._templates import SQLTemplateMixin
 from airflow_duckdb.sql import _last_statement, literal
 
@@ -52,6 +53,7 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         query: str,
         destination: str,
         overwrite: bool = False,
+        checksum: bool = False,
         min_rows: int = 0,
         max_rows: int | None = None,
         max_bytes: int | None = None,
@@ -69,6 +71,7 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
         self.query = query
         self.destination = destination
         self.overwrite = overwrite
+        self.checksum = checksum
         self.min_rows = min_rows
         self.max_rows = max_rows
         self.max_bytes = max_bytes
@@ -90,6 +93,8 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
             raise ValueError("destination must be a local filesystem path")
         path = Path(self.destination).absolute()
         options = _copy_options(path, self.parquet_compression)
+        if type(self.checksum) is not bool:
+            raise ValueError("checksum must be a boolean")
         if type(self.overwrite) is not bool:
             raise ValueError("overwrite must be a boolean")
         if type(self.min_rows) is not int or self.min_rows < 0:
@@ -136,6 +141,8 @@ class DuckDBExportOperator(SQLTemplateMixin, BaseOperator):
             if self.max_bytes is not None and size > self.max_bytes:
                 raise AirflowException(f"Export produced {size} bytes, expected at most {self.max_bytes}")
             metadata = {"path": str(path), "rows": count, "bytes": size}
+            if self.checksum:
+                metadata["sha256"] = file_sha256(staged)
             if self.overwrite:
                 os.replace(staged, path)
             else:
