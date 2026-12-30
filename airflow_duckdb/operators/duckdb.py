@@ -5,10 +5,11 @@ from typing import ClassVar
 from uuid import uuid4
 
 import kubernetes.client as k8s
-import sqlparse
 from airflow.providers.cncf.kubernetes.callbacks import KubernetesPodOperatorCallback
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from airflow.providers.cncf.kubernetes.secret import Secret
+
+from airflow_duckdb.sql import cli_arguments, prepare_query
 
 
 @dataclass(kw_only=True)
@@ -27,7 +28,14 @@ class S3FSConfig:
 class DuckDBPodOperator(KubernetesPodOperator):
     """Runs a task using a KubernetesPodOperator with the DuckDB image."""
 
-    template_fields = (*KubernetesPodOperator.template_fields, "query", "s3_fs_config")
+    template_fields = (
+        *KubernetesPodOperator.template_fields,
+        "query",
+        "s3_fs_config",
+        "database",
+        "memory_limit",
+        "temp_directory",
+    )
     template_ext = (*KubernetesPodOperator.template_ext, ".sql", ".sql.j2")
     template_fields_renderers = {**KubernetesPodOperator.template_fields_renderers, "query": "sql"}
 
@@ -37,8 +45,21 @@ class DuckDBPodOperator(KubernetesPodOperator):
         s3_fs_config: S3FSConfig | None = None,
         image: str = "ghcr.io/hussein-awala/airflow-duckdb:latest",
         name: str = "duckdb",
+        *,
+        database: str | None = None,
+        read_only: bool = False,
+        threads: int | None = None,
+        memory_limit: str | None = None,
+        temp_directory: str | None = None,
+        xcom_limit: int | None = None,
         **kwargs,
     ):
+        self.database = database
+        self.read_only = read_only
+        self.threads = threads
+        self.memory_limit = memory_limit
+        self.temp_directory = temp_directory
+        self.xcom_limit = xcom_limit
         self.query = query
         self.s3_fs_config = s3_fs_config
         super().__init__(
@@ -64,20 +85,9 @@ class DuckDBPodOperator(KubernetesPodOperator):
 
     def execute(self, context):
         """Execute the operator."""
-        query = sqlparse.format(self.query, strip_comments=True)
-        # split the query by semicolon
-        parsed_query = sqlparse.split(query)
-        # create a list of pre-execution commands
-        secret_name: str | None = None
+        query = prepare_query(self.query, push=self.do_xcom_push, xcom_limit=self.xcom_limit)
         pre_execution = []
-        if self.do_xcom_push:
-            # if xcom_push is enabled, we will save the last SELECT statement as a JSON file
-            last_query = parsed_query[-1]
-            if last_query.strip().upper().startswith("SELECT"):
-                last_query = (
-                    f"COPY ({last_query.strip(';')})TO '/airflow/xcom/return.json' (FORMAT JSON, ARRAY true);"
-                )
-            parsed_query = parsed_query[:-1] + [last_query]
+        secret_data = {}
         if self.s3_fs_config:
             # if S3 filesystem is configured, we will load the S3 filesystem and set the configurations
             pre_execution.extend(
@@ -93,21 +103,25 @@ class DuckDBPodOperator(KubernetesPodOperator):
             if self.s3_fs_config.endpoint:
                 pre_execution.append(f"SET s3_endpoint = '{self.s3_fs_config.endpoint}';")
             pre_execution.append(f"SET s3_use_ssl = {'true' if self.s3_fs_config.use_ssl else 'false'};")
-            secret_data = {}
             if self.s3_fs_config.access_key_id:
                 secret_data["AWS_ACCESS_KEY_ID"] = self.s3_fs_config.access_key_id
             if self.s3_fs_config.secret_access_key:
                 secret_data["AWS_SECRET_ACCESS_KEY"] = self.s3_fs_config.secret_access_key
             if self.s3_fs_config.region:
                 secret_data["AWS_REGION"] = self.s3_fs_config.region
-            if secret_data:
-                secret_namespace = (
-                    self.namespace or self.hook.get_namespace() or self._incluster_namespace or "default"
-                )
-                secret_name = self._create_k8s_secret(namespace=secret_namespace, secret_data=secret_data)
-        # reconstruct the query
-        self.arguments = ["-s", "\n".join(pre_execution + parsed_query)]
-        if secret_name:
+        self.arguments = cli_arguments(
+            "\n".join([*pre_execution, query]),
+            database=self.database,
+            read_only=self.read_only,
+            threads=self.threads,
+            memory_limit=self.memory_limit,
+            temp_directory=self.temp_directory,
+        )
+        if secret_data:
+            secret_namespace = (
+                self.namespace or self.hook.get_namespace() or self._incluster_namespace or "default"
+            )
+            secret_name = self._create_k8s_secret(namespace=secret_namespace, secret_data=secret_data)
             self.secrets = [*self.secrets, Secret("env", None, secret=secret_name)]
 
             class SecretOwner(KubernetesPodOperatorCallback):

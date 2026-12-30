@@ -72,6 +72,33 @@ The current version of the operator supports the following features:
 
 The project also provides a Docker image with DuckDB CLI and some extensions to use it with Airflow.
 
+## DuckDB settings and results
+
+Use a mounted database file across pod runs, or omit `database` for a fresh in-memory session.
+Only one process can write to a DuckDB file at a time. Use an Airflow pool to serialize writers.
+The database and spill paths refer to the pod filesystem.
+
+```python
+DuckDBPodOperator(
+    task_id="report",
+    database="/data/warehouse.duckdb",
+    read_only=True,
+    threads=2,
+    memory_limit="3GB",
+    temp_directory="/scratch/duckdb",
+    query="WITH totals AS (SELECT city, sum(amount) AS total FROM sales GROUP BY city) "
+    "SELECT * FROM totals ORDER BY total DESC",
+    do_xcom_push=True,
+    xcom_limit=10,
+)
+```
+
+With XCom enabled, end your script with a SELECT, WITH ... SELECT, FROM or VALUES query. Earlier
+statements run in order. The task returns an array of objects, including an empty array for zero rows.
+`xcom_limit` optionally caps the number of returned rows. Use ORDER BY for a predictable subset.
+For larger data, COPY to Parquet and return a small summary. The pod runs trusted SQL from CLI
+arguments, so keep credentials and sensitive literals out of queries and database paths.
+
 ## Development
 
 Run the test suite without a Kubernetes cluster. CI installs the wheel and exercises both Airflow 3.0
