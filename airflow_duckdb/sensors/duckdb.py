@@ -9,15 +9,29 @@ from airflow_duckdb.operators._templates import SQLTemplateMixin
 
 
 class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
-    """Wait for a truthy first cell, a table in a schema or a matching file glob."""
+    """Wait for a truthy first cell, a table or view or a matching file glob."""
 
-    template_fields = ("query", "table", "schema", "file_pattern", "database", "duckdb_conn_id", "parameters")
+    template_fields = (
+        "query",
+        "table",
+        "view",
+        "schema",
+        "config",
+        "file_pattern",
+        "database",
+        "duckdb_conn_id",
+        "parameters",
+    )
 
     def __init__(
         self,
         *,
         query: str | None = None,
         table: str | None = None,
+        view: str | None = None,
+        required_columns: list[str] | tuple[str, ...] | None = None,
+        strict_boolean: bool = False,
+        config: dict | None = None,
         schema: str = "main",
         file_pattern: str | None = None,
         min_files: int = 1,
@@ -33,8 +47,22 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        if sum(value is not None for value in (query, table, file_pattern)) != 1:
-            raise ValueError("Provide exactly one of query, table or file_pattern")
+        if sum(value is not None for value in (query, table, view, file_pattern)) != 1:
+            raise ValueError("Provide exactly one of query, table, view or file_pattern")
+        has_relation = table is not None or view is not None
+        if type(strict_boolean) is not bool or (strict_boolean and query is None):
+            raise ValueError("strict_boolean must be a boolean and requires a query")
+        if required_columns is not None and (
+            not has_relation
+            or not isinstance(required_columns, (list, tuple))
+            or not required_columns
+            or any(not isinstance(name, str) or not name.strip() for name in required_columns)
+        ):
+            raise ValueError("required_columns requires a table or view and a non-empty list of names")
+        self.strict_boolean = strict_boolean
+        self.required_columns = required_columns
+        self.view = view
+        self.config = config
         if parameters is not None and query is None:
             raise ValueError("parameters require a query")
         if type(min_files) is not int or min_files < 1:
@@ -53,8 +81,8 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         self.min_file_age_seconds = min_file_age_seconds
         if type(min_rows) is not int or min_rows < 0:
             raise ValueError("min_rows must be a nonnegative integer")
-        if min_rows and table is None:
-            raise ValueError("min_rows requires table")
+        if min_rows and not has_relation:
+            raise ValueError("min_rows requires table or view")
         if type(wait_on_lock) is not bool:
             raise ValueError("wait_on_lock must be a boolean")
         self.min_rows = min_rows
@@ -67,7 +95,7 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
         self.parameters = parameters
         self.database = database
         self.duckdb_conn_id = duckdb_conn_id
-        self.read_only = False if read_only is None and table is None else read_only
+        self.read_only = False if read_only is None and not has_relation else read_only
         self.lock_timeout = lock_timeout
 
     def poke(self, context) -> bool:
@@ -75,15 +103,20 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             self.duckdb_conn_id,
             database=self.database,
             read_only=self.read_only,
+            config=self.config,
             lock_timeout=self.lock_timeout,
         )
         parameters: list | tuple | dict | None
-        if self.table is not None:
-            sql = (
-                "SELECT EXISTS (FROM duckdb_tables() WHERE database_name = current_database() "
-                "AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?))"
+        relation = self.table if self.table is not None else self.view
+        if relation is not None:
+            catalog, field = (
+                ("duckdb_tables", "table_name") if self.table is not None else ("duckdb_views", "view_name")
             )
-            parameters = [self.schema, self.table]
+            sql = (
+                f"SELECT database_name FROM {catalog}() WHERE database_name = current_database() "
+                f"AND lower(schema_name) = lower(?) AND lower({field}) = lower(?)"
+            )
+            parameters = [self.schema, relation]
         elif self.file_pattern is not None:
             if self.min_file_bytes or self.min_file_age_seconds:
                 # Project only metadata. Count only paths meeting every active
@@ -126,11 +159,23 @@ class DuckDBSensor(SQLTemplateMixin, BaseSensorOperator):
             raise
         with conn:
             row = conn.execute(sql, parameters).fetchone()
-            if self.table is not None and self.min_rows and row and row[0]:
-                # Bound parameters cannot stand in for identifiers.
-                # Quote each identifier independently, including embedded dots.
-                target = ".".join('"' + name.replace('"', '""') + '"' for name in (self.schema, self.table))
-                row = conn.execute(
-                    f"SELECT count(*) >= ? FROM (FROM {target} LIMIT ?)", [self.min_rows, self.min_rows]
-                ).fetchone()
-            return bool(row and row[0])
+            if relation is None:
+                return bool(row and (row[0] is True if self.strict_boolean else row[0]))
+            if not row:
+                return False
+            if self.required_columns:
+                columns = conn.execute(
+                    "SELECT column_name FROM duckdb_columns() WHERE database_name = ? "
+                    "AND lower(schema_name) = lower(?) AND lower(table_name) = lower(?)",
+                    [row[0], self.schema, relation],
+                ).fetchall()
+                if not set(self.required_columns).issubset(name for (name,) in columns):
+                    return False
+            if not self.min_rows:
+                return True
+            # Fully qualify the relation even when a schema shares the catalog name.
+            target = ".".join('"' + name.replace('"', '""') + '"' for name in (row[0], self.schema, relation))
+            result = conn.execute(
+                f"SELECT count(*) >= ? FROM (FROM {target} LIMIT ?)", [self.min_rows, self.min_rows]
+            ).fetchone()
+            return bool(result and result[0])
