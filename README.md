@@ -69,6 +69,12 @@ operator returns a list of dictionaries using the final result's column names. G
 aliases and use Airflow-serializable values. Results larger than `max_xcom_rows` (default 1,000)
 raise an error to avoid silently returning partial data. Use LIMIT or export large results with COPY.
 
+Set `transactional=True` to commit a worker script only after SQL execution and result validation
+succeed. For example, an INSERT followed by a failing query or an excessive result count rolls back.
+Leave BEGIN, COMMIT and ROLLBACK out of these scripts. This option covers transactional database
+writes only. File exports and subsequent Airflow XCom storage are outside the transaction.
+The default keeps DuckDB's usual transaction behavior. Task cancellation interrupts the active query.
+
 ## Run in a Kubernetes pod
 
 Configure the Airflow Kubernetes connection and give the worker permission to launch pods.
