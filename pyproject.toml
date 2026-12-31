@@ -1,6 +1,6 @@
 [project]
 name = "airflow-duckdb"
-version = "0.0.1"
+version = "0.2.0"
 description = "Run DuckDB queries from Apache Airflow"
 authors = [{name = "Hussein Awala", email = "hussein@awala.fr"}]
 readme = "README.md"
