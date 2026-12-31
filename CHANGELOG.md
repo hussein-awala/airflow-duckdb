@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+### Upgrading from 0.1.2
+
+This release requires Python 3.11 or newer and Apache Airflow 3.x. Stay on
+`airflow-duckdb==0.1.2` for Airflow 2. Install `airflow-duckdb[kubernetes]==0.2.0`
+for existing pod DAGs after upgrading Airflow. The Kubernetes provider is now
+optional. For worker queries, install `airflow-duckdb[local]==0.2.0`.
+
+The 0.1.2 pod operator uses `latest` by default. To keep the previous image
+on Airflow 2, set `image="ghcr.io/hussein-awala/airflow-duckdb:0.1.0"`.
+
+The pod operator defaults to the upstream DuckDB 2.0.1 image pinned by digest.
+For bundled extensions, set `image="ghcr.io/hussein-awala/airflow-duckdb:0.2.0"`.
+This image runs as UID/GID 10001. Check write permissions on mounted volumes
+and test SQL against DuckDB 2 before switching production workloads.
+
+### Changes
 
 - Use uv for dependency locking and development, quality, integration, documentation
   and release environments. Run `uv sync --locked --python 3.13` from the checkout.
