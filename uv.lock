@@ -324,7 +324,7 @@ storage = [
     { name = "duckdb-cli", extras = ["aws", "azure", "delta", "httpfs", "iceberg"], specifier = "==2.0.1" },
     { name = "flask", specifier = ">=3" },
     { name = "flask-cors", specifier = ">=5" },
-    { name = "moto", extras = ["s3"], specifier = ">=5.1,<6" },
+    { name = "moto", extras = ["s3"], specifier = ">=5.2.7,<6" },
     { name = "pyiceberg", extras = ["pyarrow", "sql-sqlite"], specifier = ">=0.12.0,<1" },
 ]
 
