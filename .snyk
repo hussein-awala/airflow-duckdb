@@ -1,0 +1,3 @@
+# Match the interpreter used for the locked development and integration jobs.
+language-settings:
+  python: '3.13'
