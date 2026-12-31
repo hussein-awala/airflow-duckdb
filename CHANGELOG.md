@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Use uv for dependency locking and development, quality, integration, documentation
+  and release environments. Run `uv sync --locked --python 3.13` from the checkout.
+- Refresh the CLI image base to Python 3.15 and update GitHub Actions.
+- Collect mapped exports in one transaction. Verify optional checksums, align
+  schemas by name and retain input filenames or Hive partition columns.
+- Refresh a table without dropping constraints. Configure CSV headers, delimiters
+  and NULL markers.
+- Wait for views and required columns, inspect schemas and fetch named batches.
 - Target Apache Airflow 3.x on Python 3.11 or newer. Keep existing installations on their
   current release until the Airflow upgrade is complete.
 - Install the `kubernetes` extra for pod tasks. Worker-only deployments can install just

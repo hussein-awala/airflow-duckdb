@@ -25,6 +25,8 @@ with TemporaryDirectory() as folder:
     db = str(Path(folder) / "orders.duckdb")
     hook = DuckDBHook(database=db, lock_timeout=3)
     hook.run("CREATE TABLE orders AS FROM read_csv(?)", [str(source)])
+    assert hook.table_exists("orders")
+    assert hook.get_scalar("SELECT sum(amount) FROM orders") == 45
     check = DuckDBCheckOperator(
         task_id="check_total",
         database=db,
@@ -71,10 +73,10 @@ rows. Use trusted SQL and bind values on the final statement.
 
 ## Publish an Asset
 
-Install the provider on both the DAG processor and the worker. Use
-`pip install '.[local]'` from the checkout for worker tasks, `'.[kubernetes]'`
-for pods or `'.[local,kubernetes]'` for both. Restart long-running processes
-after installing so Airflow discovers the DuckDB connection type and decorator.
+The [quick start](index.md#run-your-first-dag) installs the worker extra
+from the lock. For a deployment, install the provider on both the DAG processor
+and workers. Restart long-running processes so Airflow discovers the DuckDB
+connection type and decorator.
 
 In [the quality DAG](https://github.com/hussein-awala/airflow-duckdb/blob/main/examples/local/quality.py),
 the function decorated with `@task.duckdb(profile=True, xcom_format="json")`
@@ -83,8 +85,9 @@ keeps the decimal amount exact and encodes the binary payload as Base64.
 Import `task` from `airflow.sdk`, or import `duckdb_task` directly from
 `airflow_duckdb.decorators.duckdb` and use `@duckdb_task(profile=True, xcom_format="json")`.
 DuckDB runs the query and returns rows as dictionaries.
-The check receives the rows via a bound parameter and expects one
-row of truthy values. NULL, no rows or additional rows fail the check. Put the Asset
+The check receives the rows via a bound parameter. This DAG requires one
+row with three named Boolean values, all TRUE. NULL, missing rows, extra rows
+and incorrect column names fail the check. Put the Asset
 in the check's `outlets` so consumers see only validated results.
 
 Set `profile=True` to capture available timings, rows scanned, memory and I/O metrics
@@ -95,7 +98,7 @@ See [result limits](operations.md#result-limits).
 
 ## Wait for a producer
 
-A table sensor opens a persistent DuckDB file read-only by default and waits if
+A table or view sensor opens a persistent DuckDB file read-only by default and waits if
 the database has not arrived yet. The same wait behavior applies to an explicit
 `read_only=True` query sensor. Database corruption and SQL errors fail the task.
 Each poke closes its connection. Use a shared filesystem visible to all workers.
@@ -114,6 +117,7 @@ ready = DuckDBSensor(
     task_id="wait_for_orders",
     duckdb_conn_id="warehouse",
     table="orders",
+    required_columns=["order_id", "amount"],
     min_rows=100,
     wait_on_lock=True,
     mode="reschedule",

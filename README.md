@@ -2,61 +2,66 @@
 
 [![CI](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml/badge.svg)](https://github.com/hussein-awala/airflow-duckdb/actions/workflows/ci.yml)
 
-Run [DuckDB](https://duckdb.org/) SQL from [Apache Airflow](https://airflow.apache.org/).
-Operators accept inline SQL and templated `.sql` or `.sql.j2` files.
+Run [DuckDB](https://duckdb.org/) queries in [Airflow 3](https://airflow.apache.org/).
+Use a worker for in-process SQL or launch a Kubernetes pod for isolated compute.
+Pass small results through XCom and exchange larger datasets as files.
 
-| Operator | Where SQL runs | Choose it for |
+| Task | API | Example |
 | --- | --- | --- |
-| [DuckDBOperator](#run-on-an-airflow-worker) | Airflow worker | Local files, bound parameters and small queries |
-| [DuckDBExportOperator](docs/export.md) | Airflow worker | Atomic Parquet, CSV, JSON and JSON Lines files with optional compression |
-| [DuckDBImportOperator](docs/export.md#load-files-into-a-table) | Airflow worker | Transactional file loads into persistent tables |
-| [DuckDBPodOperator](#run-in-a-kubernetes-pod) | Dedicated Kubernetes pod | Independent CPU and memory limits, mounted volumes and S3 |
+| Bind parameters and return rows or one value | [DuckDBOperator](#run-on-an-airflow-worker) | [Worker](examples/local/worker.py) |
+| Write SQL in Python and map over partitions | [`@task.duckdb`](docs/mapping.md) | [Mapped queries](examples/local/mapped.py) |
+| Wait for files, tables, views or a query result | [DuckDBSensor](docs/worker.md#wait-for-a-producer) | [Shared database](examples/local/connection.py) |
+| Check results before publishing an Asset | [DuckDBCheckOperator](docs/worker.md#require-boolean-checks) | [Data quality](examples/local/quality.py) |
+| Publish Parquet, CSV or JSON with optional checksums | [DuckDBExportOperator](docs/export.md) | [File round trip](examples/local/export.py) |
+| Load one file or combine partitions in a transaction | [DuckDBImportOperator](docs/export.md#load-files-into-a-table) | [Mapped file load](examples/local/combine_files.py) |
+| Stream rows and inspect schemas | [DuckDBHook](docs/operations.md#inspect-a-database-from-python) | [Batch processing](docs/operations.md#process-rows-in-batches) |
+| Set pod resources and access object storage | [DuckDBPodOperator](#run-in-a-kubernetes-pod) | [MinIO](examples/example1) |
 
-See the [tutorials](docs/index.md) for TaskFlow, Assets, storage and operations. Preview
-the searchable documentation site with `uvx --from mkdocs==1.6.1 mkdocs serve`.
-The Documentation workflow builds the site and uploads the HTML artifact.
+## Quick start
+
+From a checkout, use [uv](https://docs.astral.sh/uv/) and Python 3.13 to run
+the worker example against a temporary Airflow database. The example uses
+the committed `uv.lock` and needs no cluster or external data.
+
+```bash
+(
+  set -e
+  export AIRFLOW_HOME="$(mktemp -d)"
+  export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///$AIRFLOW_HOME/airflow.db"
+  export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples/local"
+  export AIRFLOW__CORE__LOAD_EXAMPLES=False
+  export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
+  uv sync --locked --python 3.13 --no-dev --extra local
+  .venv/bin/airflow db migrate
+  .venv/bin/airflow dags test duckdb_worker
+)
+```
+
+The `summary` task returns the run ID and a total of 45. The subshell keeps
+these Airflow settings local to the example. For a session you can reuse
+across tutorials, follow [Start here](docs/index.md#run-your-first-dag).
 
 ## Install
 
-The main branch targets Python 3.11+ and Apache Airflow 3.x. Pod tasks also require the CNCF
-Kubernetes provider 10.25 through 12.x. Airflow 2 users should stay on their existing release.
-To try the unreleased code, run these commands from a checkout in an existing Airflow environment.
+The main branch targets Python 3.11+ and Apache Airflow 3.x. Airflow 2 users
+should stay on their existing release. To install this checkout in an existing
+Airflow 3 environment, keep the deployment's Airflow version pinned.
 
 ```bash
 AIRFLOW_VERSION="$(python -c 'from importlib.metadata import version; print(version("apache-airflow"))')"
 python -m pip install "apache-airflow==${AIRFLOW_VERSION}" '.[local]'
 ```
 
-Install on the DAG processor and workers. For pod-only deployments, replace `'.[local]'` with `'.[kubernetes]'`
-to omit the DuckDB Python package. Use `'.[local,kubernetes]'` for both, or
-`'.[local,arrow]'` for worker tasks that read Arrow batches. Build the [pod image](#build-and-test-the-pod-image)
-separately. Pin both the source revision and image tag for deployments.
-For Airflow 3.0 API servers, install the `ui` extra to enable the
-[DuckDB connection form](docs/operations.md#connections-and-concurrent-writers).
+| Extra | Install on | Purpose |
+| --- | --- | --- |
+| `local` | DAG processors and workers running SQL | DuckDB Python driver, versions 1.5 through 2.x |
+| `arrow` with `local` | Workers reading Arrow batches | PyArrow |
+| `kubernetes` | DAG processors and workers launching pods | CNCF Kubernetes provider 10.25 through 12.x |
+| `ui` | Airflow 3.0 API server | [Connection form](docs/operations.md#connections-and-concurrent-writers) labels and placeholders |
 
-## Quick start
-
-Run the [worker DAG](examples/local/worker.py) from a checkout with uv. The temporary Airflow
-home keeps the example metadata database separate from an existing installation.
-
-```bash
-(
-  export AIRFLOW_HOME="$(mktemp -d)"
-  export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///$AIRFLOW_HOME/airflow.db"
-  export AIRFLOW__CORE__DAGS_FOLDER="$PWD/examples/local"
-  export AIRFLOW__CORE__LOAD_EXAMPLES=False
-  export AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_ENABLED=False
-  uv run --no-dev --extra local airflow db migrate
-  uv run --no-dev --extra local airflow dags test duckdb_worker
-)
-```
-
-When using an existing Airflow 3.0.6 environment, follow the
-[Airflow constraints](https://github.com/apache/airflow/tree/constraints-3.0.6) for the API dependencies.
-For standalone Asset tests on Airflow 3.0, run `airflow dags reserialize` in the isolated
-example environment after migration and before `airflow dags test duckdb_quality`.
-
-The `summary` task returns one row with the run ID and a total of 45. It needs no external data.
+Combine extras with `'.[local,kubernetes]'` as needed. Pin the source revision
+and [pod image](#build-and-test-the-pod-image) for deployment. For older Airflow
+versions, see the [compatibility notes](docs/operations.md#verify-a-shared-database-connection).
 
 ## Airflow Connections
 
@@ -71,7 +76,7 @@ from airflow_duckdb.hooks.duckdb import DuckDBHook
 
 # Inside a task
 hook = DuckDBHook(duckdb_conn_id="warehouse", read_only=True, lock_timeout=5)
-row = hook.get_first("SELECT count(*) FROM orders WHERE status = ?", ["open"])
+open_orders = hook.get_scalar("SELECT count(*) FROM orders WHERE status = ?", ["open"])
 ```
 
 The same `duckdb_conn_id` and `lock_timeout` options work on DuckDBOperator.
@@ -96,18 +101,28 @@ values, see [portable JSON results](docs/operations.md#choose-a-worker-result-fo
 
 ## TaskFlow, checks and sensors
 
-Run `airflow dags test duckdb_quality` with the quick start settings. The
+In the [tutorial environment](docs/index.md), run `.venv/bin/airflow dags test duckdb_quality`. The
 [example](examples/local/quality.py) uses `@task.duckdb` to return a
 [DuckDBQuery with bound values](docs/worker.md#bind-taskflow-values), passes result rows
 to a `DuckDBCheckOperator` and publishes an Asset after the check. Checks require
 exactly one row with every cell truthy. Enable `profile=True` to log numeric metrics and
 attach them to outlet events when DuckDB returns a profile.
 
-Use `airflow_duckdb.sensors.duckdb.DuckDBSensor` with one of `query` (truthy first cell),
-`table` (plus optional `schema`) or `file_pattern` (glob). Each poke releases its connection.
-Use `mode="reschedule"` for long waits. Set `min_files` for partitioned inputs or
-`min_rows` for table loads. Enable [`wait_on_lock`](docs/worker.md#wait-for-a-producer)
-to wait for a competing writer to finish.
+Choose one sensor target per task. A `query` checks the first cell, with
+`strict_boolean=True` available for Boolean checks. A `table` or `view`
+can require specific columns and a minimum row count. A `file_pattern`
+can filter by size and age before counting files. Each poke releases its
+connection. Use `mode="reschedule"` for long waits and
+[`wait_on_lock`](docs/worker.md#wait-for-a-producer) for competing writers.
+
+## Move data between tasks
+
+For large results, pass `source=publish.output` from an export to an import.
+Only the path, counts and optional checksum travel through XCom. The workers
+need access to the same files. Use the [file guide](docs/export.md) to choose
+a [retry policy](docs/export.md#choose-a-retry-policy) and a load mode.
+Use `refresh` to preserve an existing table's keys and defaults, or `replace`
+to recreate it. Set `min_rows=1` to reject empty inputs.
 
 ## Run on an Airflow worker
 
@@ -178,8 +193,6 @@ set the `duckdb_s3` Airflow connection login and password, and put the input fil
 Examples 2 and 3 write the same output path. Enable only one for a given bucket.
 The monthly query overwrites that month's Parquet object on a retry.
 
-The project also provides a Docker image with DuckDB CLI and some extensions to use it with Airflow.
-
 ## S3 and MinIO
 
 Build the image from this checkout or supply a compatible DuckDB CLI with HTTPFS and AWS installed.
@@ -229,21 +242,30 @@ arguments, so keep credentials and sensitive literals out of queries and databas
 
 ## Development
 
-Run the test suite without a Kubernetes cluster. CI installs the wheel, tests the
-source archive and runs the example DAGs against a real Airflow metadata database.
+Use uv from the repository root. The default development group includes
+pytest and Ruff. [Additional groups](docs/operations.md#development-checks)
+cover storage, quality, documentation and release tools. Use
+[the update instructions](docs/operations.md#update-the-dependency-snapshot)
+to refresh the lock and the generated dependency inventory for Snyk.
 
 ```bash
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
+uv sync --locked --python 3.13
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 uv build
 ```
 
-CI pairs Airflow 3.0 and 3.1 with DuckDB 1.5, and Airflow 3.2, 3.3 and the
+Preview the [guides](docs/index.md) with
+`uv run --isolated --locked --only-group docs mkdocs serve`. The Documentation
+workflow publishes the built HTML as a workflow artifact.
+
+CI tests the wheel and source archive and runs the example DAGs.
+It pairs Airflow 3.0 and 3.1 with DuckDB 1.5, and Airflow 3.2, 3.3 and the
 latest 3.x with DuckDB 2.x. See the [dependency notes](docs/operations.md#verify-a-shared-database-connection)
 when running the DAGs on older Airflow versions.
 
-To test the pod's S3 path locally, run `uv run --group storage pytest -q integration/test_s3_roundtrip.py`.
+To test the pod's S3 path locally, run `uv run --locked --group storage pytest -q integration/test_s3_roundtrip.py`.
 The test starts a temporary server on loopback, reads CSV, exports Parquet, and checks XCom
 using the DuckDB CLI and packaged AWS extensions. It needs no cluster or AWS account.
 
@@ -269,9 +291,7 @@ See [the example SQL](examples/lakehouse/compare.sql) and run it against two tem
 created by independent writers with the following commands.
 
 ```bash
-uv sync --python 3.13
-uv pip install -r integration/lake-requirements.txt
-.venv/bin/pytest -q integration/test_lakehouse.py
+uv run --locked --python 3.13 --group storage pytest -q integration/test_lakehouse.py
 ```
 
 Pass `azure=AzureBlobConfig(account_name="examplestore")` for the Azure SDK credential

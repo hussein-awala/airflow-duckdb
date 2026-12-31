@@ -10,6 +10,7 @@ on:
       - examples/**
       - scripts/check_docs.py
       - pyproject.toml
+      - uv.lock
   push:
     branches: [main]
 
@@ -21,18 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-      - run: uvx --python 3.13 --from mkdocs==1.6.1 mkdocs build --strict
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --locked --python 3.13 --only-group docs mkdocs build --strict
       - name: Execute worker, Arrow and pod examples with their documented extras
         env:
           AIRFLOW_HOME: ${{ runner.temp }}/airflow
           AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
         run: |
-          uv sync --python 3.13 --no-dev --extra local
-          .venv/bin/python scripts/check_docs.py docs/worker.md
-          uv sync --python 3.13 --no-dev --extra local --extra arrow
+          uv sync --locked --python 3.13 --no-dev --extra local
+          .venv/bin/python scripts/check_docs.py docs/worker.md docs/export.md
+          uv sync --locked --python 3.13 --no-dev --extra local --extra arrow
           .venv/bin/python scripts/check_docs.py docs/operations.md
-          uv sync --python 3.13 --no-dev --extra kubernetes
+          uv sync --locked --python 3.13 --no-dev --extra kubernetes
           .venv/bin/python scripts/check_docs.py docs/storage.md
       - uses: actions/upload-artifact@v7
         with:

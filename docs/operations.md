@@ -133,48 +133,79 @@ checks a high-precision decimal and binary value after they pass between tasks.
 
 ## Development checks
 
+Use [uv](https://docs.astral.sh/uv/) at the repository root. Start a fresh
+project environment with `uv sync --locked --python 3.13`. The default
+development group installs both execution modes, Arrow, the UI dependencies,
+pytest and Ruff. Use the other groups only when needed.
+
+| Group | Included tools | Run from the checkout |
+| --- | --- | --- |
+| `dev` (default) | Tests and lint | `uv run --locked pytest -q` |
+| `quality` | mypy and coverage | `uv run --locked --group quality mypy airflow_duckdb benchmarks` |
+| `storage` | Local S3 server, DuckDB CLI, Delta and Iceberg | `uv run --locked --group storage pytest -q integration` |
+| `docs` | MkDocs | `uv run --isolated --locked --only-group docs mkdocs serve` |
+| `release` | Twine | `uv run --isolated --locked --only-group release twine check --strict dist/*` |
+
+For the full local check, run the commands below. The benchmark reports median
+aggregate timings on fresh connections and the cost of preparing a long script.
+Compare repeated measurements on similar hardware.
+
 ```bash
-uv sync --python 3.13
-uv pip install -r requirements-quality.txt
+uv sync --locked --python 3.13 --all-groups --all-extras
+uv pip check
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
 .venv/bin/mypy airflow_duckdb benchmarks
 .venv/bin/python -m pytest -q --cov=airflow_duckdb --cov-branch
+.venv/bin/python -m pytest -q integration
 .venv/bin/python benchmarks/worker.py
-.venv/bin/python scripts/check_docs.py docs/worker.md docs/operations.md docs/storage.md
+.venv/bin/python scripts/check_docs.py docs/worker.md docs/export.md docs/operations.md docs/storage.md
+.venv/bin/mkdocs build --strict
 ```
-
-The benchmark reports median aggregate timings on fresh connections and the cost of
-preparing a long script. Compare repeated measurements on similar hardware.
 
 ## Test a source archive
 
-The source archive includes the example DAGs and SQL. The tests generate small
-CSV and Parquet inputs when the checkout's demo datasets are absent. After
-installing the development dependencies above, run the suite from the archive.
+The source archive includes example DAGs and SQL. Tests generate small CSV and
+Parquet inputs when the demo datasets are absent. After the full sync above,
+build both distributions and run the packaged tests outside the checkout.
 
 ```bash
 (
+  set -e
   python="$PWD/.venv/bin/python"
   archive="$(mktemp -d)"
-  uv build --sdist --out-dir "$archive"
+  uv build --out-dir "$archive"
+  .venv/bin/twine check --strict "$archive"/*
   tar -xzf "$archive"/*.tar.gz --strip-components=1 -C "$archive"
-  cd "$archive" && "$python" -m pytest -q tests
+  cd "$archive"
+  "$python" -m pytest -q tests
 )
 ```
 
 ## Update the dependency snapshot
 
-The repository's Snyk project tracks the Python manifest with Poetry. Keep
-`poetry.lock` alongside `pyproject.toml` so it has a resolved dependency graph.
-The library still publishes dependency ranges. CI installs the wheel separately
-for each supported Airflow version.
-
-After changing dependency declarations, regenerate and check the snapshot from
-the repository root. Commit the manifest and lock together.
+The repository uses `pyproject.toml` for dependencies and `uv.lock` for exact
+versions. The repository scanner reads `requirements.txt`, a generated
+inventory of the locked dependencies across all extras and groups. The
+repository's `.snyk` file selects Python 3.13 for this scan. Install with
+`uv sync` and regenerate the inventory after updating the lock. Commit the
+manifest, lock and export together.
+Use `uv lock --upgrade-package pyarrow` for a targeted update. To refresh
+all versions allowed by the manifest, run the following commands and then
+repeat the [development checks](#development-checks).
 
 ```bash
-uvx --python 3.13 --from poetry==2.5.4 poetry lock
-uvx --python 3.13 --from poetry==2.5.4 poetry check --lock
+uv lock --upgrade
+uv lock --check
+uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --no-annotate -o requirements.txt
+git diff -- pyproject.toml uv.lock requirements.txt
 ```
+
+CI uses locked environments for quality, examples, storage and cluster tests.
+The wheel compatibility matrix resolves each Airflow and DuckDB combination
+separately. This verifies older supported versions even when the lock selects
+newer releases. The package publishes compatible version ranges. Use your
+deployment's Airflow constraints when installing into an existing environment.
 
 ## Read Arrow batches
 
