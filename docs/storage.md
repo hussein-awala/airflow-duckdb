@@ -2,12 +2,12 @@
 
 ## Query two snapshots
 
-From the repository root, create a local environment and run the independent table writers.
+The `storage` group includes the DuckDB CLI and its extensions, Moto for
+loopback S3 tests, and independent writers for Delta Lake and Iceberg.
+Run the integration suite from the repository root.
 
 ```bash
-uv sync --python 3.13
-uv pip install --group storage -r integration/lake-requirements.txt
-.venv/bin/pytest -q integration
+uv run --locked --python 3.13 --group storage pytest -q integration
 ```
 
 The tests create a loopback S3 server, read CSV and write Parquet, then check local
@@ -22,8 +22,10 @@ the pod, and pass `extensions=("delta", "iceberg")`.
 
 ## Launch a pod
 
-The default image is pinned to DuckDB 2.0.1 by digest. Build the project image
-to load extensions without downloads. The smoke test runs without network access.
+The pod operator defaults to the upstream DuckDB 2.0.1 image pinned by digest.
+The project image packages extensions for offline use. It uses Python 3.15
+to install the CLI inside the image. Your Airflow worker runs separately.
+The smoke test checks the image without network access.
 
 ```bash
 docker build -t airflow-duckdb:local docker

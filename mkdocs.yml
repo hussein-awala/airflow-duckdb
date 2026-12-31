@@ -11,7 +11,7 @@ nav:
   - Start here: index.md
   - Worker tutorial: worker.md
   - Dynamic mapping: mapping.md
-  - File exports: export.md
+  - Export and import: export.md
   - Storage and pods: storage.md
   - Operations: operations.md
 extra_css:

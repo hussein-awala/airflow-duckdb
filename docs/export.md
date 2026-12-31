@@ -1,8 +1,9 @@
-# Publish a query result as a file
+# Export and import files
 
 Use `DuckDBExportOperator` when a downstream task needs more data than fits in
 XCom. DuckDB writes one file directly. Python receives its absolute path, row
-count and byte size. The filename selects the format.
+count and byte size, plus an optional checksum. Use `DuckDBImportOperator`
+to load one or more files into a persistent table. The filename selects the format.
 
 | Suffix | Contents |
 | --- | --- |
@@ -108,6 +109,43 @@ These options also work with gzip.
 - With an explicit NULL marker, unquoted `NA` represents SQL NULL, quoted
   `"NA"` stays text and an empty string stays empty in a VARCHAR column.
   Keep the marker free of the separator, double quotes, NUL and line breaks.
+
+## Try a checked refresh
+
+Run this standalone example with the Python environment from [Start here](index.md).
+It keeps a leading zero in an identifier and verifies that the table default
+survives two refreshes. The temporary directory is removed on exit.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from airflow_duckdb.hooks.duckdb import DuckDBHook
+from airflow_duckdb.operators.import_file import DuckDBImportOperator
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "orders.csv"
+    path.write_text("code|amount\n007|45\n", encoding="utf-8")
+    database = str(Path(folder) / "orders.duckdb")
+    hook = DuckDBHook(database=database)
+    hook.run("CREATE TABLE orders(code VARCHAR PRIMARY KEY, amount INT, active BOOLEAN DEFAULT true)")
+    load = DuckDBImportOperator(
+        task_id="refresh_orders",
+        source=str(path),
+        database=database,
+        table="orders",
+        mode="refresh",
+        csv_delimiter="|",
+        column_types={"code": "VARCHAR"},
+        min_rows=1,
+    )
+    for _ in range(2):
+        assert load.execute(context={})["rows"] == 1
+    assert hook.get_records("FROM orders") == [("007", 45, True)]
+```
+
+In a DAG, declare the operator once and let Airflow execute it. For
+a replacement that changes the table schema, use `mode="replace"`.
 
 ## Preserve types when loading text
 

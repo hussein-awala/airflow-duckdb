@@ -27,19 +27,29 @@ Repository = "https://github.com/hussein-awala/airflow-duckdb"
 Documentation = "https://github.com/hussein-awala/airflow-duckdb/blob/main/README.md"
 
 [dependency-groups]
-storage = ["duckdb-cli[aws,httpfs]==2.0.1", "moto[s3]>=5.1,<6", "flask>=3", "flask-cors>=5"]
+docs = ["mkdocs>=1.6.1,<2"]
+quality = ["mypy>=2.5.0,<3", "pytest-cov>=7.1.0,<8"]
+release = ["twine>=7,<8"]
+storage = [
+    "duckdb-cli[aws,azure,delta,httpfs,iceberg]==2.0.1",
+    "deltalake>=1.7.0,<2",
+    "pyiceberg[pyarrow,sql-sqlite]>=0.12.0,<1",
+    "moto[s3]>=5.1,<6",
+    "flask>=3",
+    "flask-cors>=5",
+]
 dev = [
     "wtforms>=3,<4",
     "pyarrow>=18",
     "apache-airflow-providers-cncf-kubernetes>=10.25,<13",
     "duckdb>=1.5,<3",
     "pytz>=2024.1",
-    "pytest>=8",
+    "pytest>=9.2.0",
     "ruff==0.17.8",
 ]
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]

@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv build
       - name: Install the wheel and test tools
         env:
@@ -141,7 +141,7 @@ jobs:
       - name: Exercise S3, cloud credential setup and lakehouse snapshots
         if: matrix.airflow == '3.*'
         run: |
-          uv pip install --group storage -r integration/lake-requirements.txt
+          uv sync --locked --python 3.13 --group storage --no-editable
           .venv/bin/pytest -q integration
 
   image:
@@ -155,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Discover and execute the installed provider without Kubernetes
         run: |
           uv venv --python 3.13
